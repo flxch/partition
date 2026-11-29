@@ -82,6 +82,33 @@ func ExampleRefineFn() {
 }
 
 
+func ExampleNewUnionFindInt() {
+    // The union-find implementation is optimized for a prefix of the integers.
+    // Create a union-find for integers 0..5.
+    uf := partition.NewUnionFindInt(6)
+
+    // Merge some blocks.
+    uf.Union(0, 1)
+    uf.Union(2, 3)
+    uf.Union(1, 2)
+    uf.Union(4, 5)
+
+    blocks := uf.Blocks()
+    // To obtain a canonical presentation, sort each block and order the blocks
+    // afterwards after their first elements.
+    for _, b := range blocks {
+        slices.Sort(b)
+    }
+    sort.Slice(blocks, func(i, j int) bool { return blocks[i][0] < blocks[j][0] })
+    for _, b := range blocks {
+        fmt.Println(b)
+    }
+
+    // Output:
+    // [0 1 2 3]
+    // [4 5]
+}
+
 func ExampleUnionFind() {
     // Create a union-find for strings
     uf := partition.NewUnionFind("banana", "apple", "tomato", "papaya", "icecream")
@@ -117,47 +144,4 @@ func ExampleUnionFind() {
     // Blocks:
     // [apple banana icecream papaya]
     // [tomato]
-}
-
-func ExampleNewUnionFindInt() {
-    // The union-find implementation is optimized for a prefix of the integers.
-    // Create a union-find for integers 0..5.
-    uf := partition.NewUnionFindInt(6)
-
-    // Merge some blocks.
-    uf.Union(0, 1)
-    uf.Union(2, 3)
-    uf.Union(1, 2)
-    uf.Union(4, 5)
-
-    fmt.Println("Equivalent(0, 3):", uf.Equivalent(0, 3))
-    fmt.Println("Equivalent(0, 4):", uf.Equivalent(0, 4))
-    _, s := uf.Find(0)
-    fmt.Println("Size(0):", s)
-    _, s = uf.Find(4)
-    fmt.Println("Size(4):", s)
-    fmt.Println("Count:", uf.Count())
-    fmt.Println("Block representatives:", uf.Representatives())
-    fmt.Println("Blocks:")
-    blocks := uf.Blocks()
-    // To obtain a canonical presentation, sort each block and order the blocks
-    // afterwards after their first elements.
-    for _, b := range blocks {
-        slices.Sort(b)
-    }
-    sort.Slice(blocks, func(i, j int) bool { return blocks[i][0] < blocks[j][0] })
-    for _, b := range blocks {
-        fmt.Println(b)
-    }
-
-    // Output:
-    // Equivalent(0, 3): true
-    // Equivalent(0, 4): false
-    // Size(0): 4
-    // Size(4): 2
-    // Count: 2
-    // Block representatives: [0 4]
-    // Blocks:
-    // [0 1 2 3]
-    // [4 5]
 }

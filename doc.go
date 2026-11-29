@@ -6,8 +6,6 @@ package partition
 
 // TODOs:
 // - Add unit tests for corner cases.
-// - Unify type, variable, and function nameing.
-// - Improve package API.
 // - Renaming: "class" instead of "block"?
 
 // - The partition refinement could be optimized for the common case T=int type

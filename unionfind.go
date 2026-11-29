@@ -46,25 +46,14 @@ func NewUnionFind[T comparable](elems ...T) *UnionFind[T] {
 }
 
 // NewUnionFindInt creates a UnionFind structure optimized for contiguous
-// integer elements 0 through n-1. Operations on this structure bypass map
-// lookups for maximum performance.
+// integer elements 0 through n-1.  Note that for n <- 0, no elements are
+// tracked.  Operations on this structure bypass map lookups for maximum
+// performance.
 func NewUnionFindInt(n int) *UnionFind[int] {
-    if n < 0 {
-        // Note that elements can be added later by Add.
-        n = 0
-    }
-
-    u := &UnionFind[int]{
-        parent: make([]int, n),
-        items:  make([]int, n),
-        index:  nil, // nil signals 0-indexed int fast path
-        count:  n,
-    }
-    for i := 0; i < n; i++ {
-        u.parent[i] = -1
-        // The element's index is the element itself.  No mapping to an index
-        // necessary.
-        u.items[i] = i
+    u := &UnionFind[int]{index: nil}
+    // u.index == nil signals fast path for T == int and the elements 0..n-1.
+    if n > 0 {
+        u.addInts(n - 1)
     }
     return u
 }
@@ -99,14 +88,32 @@ func (u *UnionFind[T]) Reset() {
 }
 
 
-// ensureMap populates the index map if it was previously nil (e.g. converted
-// from int fast-path).
-func (u *UnionFind[T]) ensureMap() {
-    if u.index == nil {
-        u.index = make(map[T]int, len(u.items))
-        for i, item := range u.items {
-            u.index[item] = i
-        }
+// addInts extends the contiguous int range up to v.  addInts assumes that T is
+// int, v >= len(u.item), n.index == nil, and u.items is []int{0,1,...,n-1}, for
+// some n >=0.
+func (u *UnionFind[T]) addInts(v int) {
+    n := v - len(u.items) + 1
+    elems := make([]int, n)
+    parent := make([]int, n)
+    for i := 0; i < n; i++ {
+        elems[i] = len(u.items) + i
+        parent[i] = -1
+    }
+    items, ok := any(elems).([]T)
+    if !ok {
+        panic("failed to generalize type for item slice")
+    }
+    u.items = append(u.items, items...)
+    u.parent = append(u.parent, parent...)
+    u.count += n
+}
+
+// populateIndexMap populates the index map if it was previously nil, i.e., when
+// fast-path where T is int and u.items is []{int{0,1,...,n-1}, for some n >= 0.
+func (u *UnionFind[T]) populateIndexMap() {
+    u.index = make(map[T]int, len(u.items))
+    for i, item := range u.items {
+        u.index[item] = i
     }
 }
 
@@ -117,26 +124,25 @@ func (u *UnionFind[T]) getOrAddIndex(x T) int {
     if u.index == nil {
         v, ok := any(x).(int)
         if !ok {
-            panic("elements of union-find struct not of type int")
+            panic("elements have no indices")
         }
-        if v >= 0 && v < len(u.parent) {
+        if v >= len(u.parent) {
+            u.addInts(v)
             return v
-        } else if v == len(u.parent) {
-            u.items = append(u.items, x)
-            u.parent = append(u.parent, -1)
-            u.count++
+        } else if v >= 0 {
             return v
         }
-        u.ensureMap()
+        // If v is negative, switch to index mapping.
+        u.populateIndexMap()
+    } else if idx, found := u.index[x]; found {
+        return idx
     }
-    idx, found := u.index[x]
-    if !found {
-        idx = len(u.parent)
-        u.index[x] = idx
-        u.items = append(u.items, x)
-        u.parent = append(u.parent, -1)
-        u.count++
-    }
+
+    idx := len(u.parent)
+    u.index[x] = idx
+    u.items = append(u.items, x)
+    u.parent = append(u.parent, -1)
+    u.count++
     return idx
 }
 
@@ -144,7 +150,11 @@ func (u *UnionFind[T]) getOrAddIndex(x T) int {
 // tracked.
 func (u *UnionFind[T]) findIndex(x T) int {
     if u.index == nil {
-        if v, ok := any(x).(int); ok && v >= 0 && v < len(u.parent) {
+        v, ok := any(x).(int)
+        if !ok {
+            panic("elements have no indices")
+        }
+        if v >= 0 && v < len(u.parent) {
             return v
         }
         return -1
@@ -191,23 +201,23 @@ func (u *UnionFind[T]) Add(x T) bool {
     if u.index == nil {
         v, ok := any(x).(int)
         if !ok {
-            panic("elements of union-find struct not of type int")
+            panic("elements have no indices")
         }
-        if v >= 0 && v < len(u.parent) {
+        if v >= len(u.parent) {
+            // Extend contiguous int range.
+            u.addInts(v)
+            return true
+        } else if v >= 0 {
             // Already present in contiguous int range.
             return false
-        } else if v == len(u.parent) {
-            // Extend contiguous int range by adjacent new element.
-            u.items = append(u.items, x)
-            u.parent = append(u.parent, -1)
-            u.count++
-            return true
         }
-        u.ensureMap()
-    }
-    if _, found := u.index[x]; found {
+        // If v is negative, switch to index mapping.
+        u.populateIndexMap()
+    } else if _, found := u.index[x]; found {
         return false
     }
+
+    // Add and index new element. It forms a new singleton block.
     u.index[x] = len(u.parent)
     u.items = append(u.items, x)
     u.parent = append(u.parent, -1)

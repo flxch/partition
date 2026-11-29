@@ -44,7 +44,7 @@ func main() {
     // a single block.  Write the blocks of the resulting partition blocks to
     // the slice map at the end.
     blocks := make(map[string][]string, len(elems))
-    partition.RefineFn(func(a string) { blocks[a] = []string{a}}, func(a, b string) { blocks[b] = append(blocks[b], a) },
+    partition.RefineFn(func(a string) { blocks[a] = []string{a}}, func(a, b string) { blocks[a] = append(blocks[a], b) },
         elems,
         likedByMinions, isFruit)
     // Note that there is no guarantee how the elements in a slice are ordered
@@ -77,34 +77,44 @@ package main
 import (
     "fmt"
     "slices"
+    "sort"
 	"github.com/flxch/partition"
 )
 
 func main() {
-    // Generic union-find for strings.
-    ufg := partition.NewUnionFind("a", "b", "c", "d")
-    ufg.Union("a", "b")   // Union the block that contains "a" with the block that contains "b".
-    ufg.Union("c", "d")   // Union the block that contains "c" with the block that contains "d".
-    ufg.Union("b", "c")   // Union the block that contains "b" with the block that contains "c".
-    // Result: Single block that contain all elements.
+    // Create a union-find for strings.
+    uf := partition.NewUnionFind("banana", "apple", "tomato", "papaya", "icecream")
 
-    fmt.Println("Connected(a, d):", ufg.Connected("a", "d"))
-    fmt.Println("Size(a):", ufg.Size("a"))
-    fmt.Println("Count:", ufg.Count())
-    fmt.Println("Roots:", ufg.Roots())
-    fmt.Println("Components:")
-    for _, comp := range ufg.Components() {
-        slices.Sort(comp)
-        fmt.Println(comp)
+    // Merge some blocks.
+    uf.Union("banana", "apple")
+    uf.Union("papaya", "icecream")
+    uf.Union("apple", "papaya")
+
+    fmt.Println("Number of blocks:", uf.Count())
+    fmt.Println("Size of the block that contains apple:", uf.Size())
+    fmt.Println("Are banana and papaya in the same block?", uf.Equivalent("banana", "papaya"))
+
+    fmt.Println("Block representatives:", uf.Representatives())
+    fmt.Println("Blocks:")
+    blocks := uf.Blocks()
+    // To obtain a canonical presentation, sort each block and order the blocks
+    // afterwards after their first elements.
+    for _, b := range blocks {
+        slices.Sort(b)
+    }
+    sort.Slice(blocks, func(i, j int) bool { return blocks[i][0] < blocks[j][0] })
+    for _, b := range blocks {
+        fmt.Println(b)
     }
 
     // Output:
-    // Connected(a, d): true
-    // Size(a): 4
-    // Count: 1
-    // Roots: [a]
-    // Components:
-    // [a b c d]
+    // Number of blocks: 2
+    // Size of the block that contains apple: 4
+    // Are banana and papaya in the same block? true
+    // Block representatives: [banana tomato]
+    // Blocks:
+    // [apple banana icecream papaya]
+    // [tomato]
 }
 ```
 
