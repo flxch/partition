@@ -79,7 +79,7 @@ import (
     "fmt"
     "slices"
     "sort"
-	"github.com/flxch/partition"
+    "github.com/flxch/partition"
 )
 
 func main() {
