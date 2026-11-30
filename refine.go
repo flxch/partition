@@ -115,6 +115,47 @@ func NewRefinementInt(n int) *Refinement[int] {
 }
 
 
+// Len returns the number of elements for which the partition is refined.
+func (p *Refinement[T]) Len() int {
+    return len(p.items)
+}
+
+// Count returns the number of blocks.
+func (p *Refinement[T]) Count() int {
+    c := 0
+    p.Apply(func(_ T) { c++ }, nil)
+    return c
+}
+
+// Size returns the size of the block that contains v.  If v is not tracked,
+// Size returns 0.
+func (p *Refinement[T]) Size(v T) int {
+    idx := p.index(v)
+    if idx < 0 {
+        return 0
+    }
+    b := p.hooks[idx]
+    if b == nil {
+        return 1
+    }
+    return b.count
+}
+
+
+// Reset resets all elements to a single partition without clearing tracked
+// element identities.
+func (p *Refinement[T]) Reset() {
+    if len(p.items) > 0 {
+        b := p.newBlock(len(p.items))
+        for i, c := range p.hooks {
+            p.recycleBlock(c)
+            p.hooks[i] = b
+        }
+    }
+    p.steps = 0
+}
+
+
 // Next prepares for the next refinement step.  In particular, the split pointer
 // in each block becomes invalid.
 func (p *Refinement[T]) next() {
@@ -237,33 +278,6 @@ func (p *Refinement[T]) Apply(head func(T), tail func(T, T)) {
             tail(b.first, v)
         }
     }
-}
-
-
-// Len returns the number of elements for which the partition is refined.
-func (p *Refinement[T]) Len() int {
-    return len(p.items)
-}
-
-// Count returns the number of blocks.
-func (p *Refinement[T]) Count() int {
-    c := 0
-    p.Apply(func(_ T) { c++ }, nil)
-    return c
-}
-
-// Size returns the size of the block that contains v.  If v is not tracked,
-// Size returns 0.
-func (p *Refinement[T]) Size(v T) int {
-    idx := p.index(v)
-    if idx < 0 {
-        return 0
-    }
-    b := p.hooks[idx]
-    if b == nil {
-        return 1
-    }
-    return b.count
 }
 
 
