@@ -74,6 +74,30 @@ func BenchmarkRefines(b *testing.B) {
     }
 }
 
+func BenchmarkRefinesInts(b *testing.B) {
+    b.StopTimer()
+
+    for q := 0; q < steps; q++ {
+        b.Run(fmt.Sprintf("@%d", q), func(c *testing.B) {
+            // Measure the (q+1)st refinement step using NewRefinementInts.
+            c.ReportAllocs()
+            c.SetBytes(int64(c.N))
+
+            for i := 0; i < c.N; i++ {
+                p := NewRefinementInts(size)
+                for s := 0; s < q; s++ {
+                    p.Refine(splitter(size))
+                }
+
+                s := splitter(size)
+                b.StartTimer()
+                p.Refine(s)
+                b.StopTimer()
+            }
+        })
+    }
+}
+
 func BenchmarkSingleRefine(b *testing.B) {
     b.StopTimer()
     b.ReportAllocs()

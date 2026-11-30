@@ -48,7 +48,7 @@ func ExampleRefine() {
     // [4]
 }
 
-func ExampleRefineFn() {
+func ExampleRefineFunc() {
     elems := []string{"banana", "apple", "tomato", "broccoli", "cucumber", "kiwi", "potato", "cherry", "orange", "icecream"}
     likedByMinions := func(s string) bool { return s == "banana" || s == "apple" || s == "papaya" || s == "icecream" }
     isFruit := func(s string) bool { return s == "apple" || s == "banana" || s == "kiwi" || s == "cherry" || s == "orange" }
@@ -57,7 +57,7 @@ func ExampleRefineFn() {
     // a single block.  Write the blocks of the resulting partition blocks to
     // the slice map at the end.
     blocks := make(map[string][]string, len(elems))
-    partition.RefineFn(func(a string) { blocks[a] = []string{a}}, func(a, b string) { blocks[a] = append(blocks[a], b) },
+    partition.RefineFunc(func(a string) { blocks[a] = []string{a}}, func(a, b string) { blocks[a] = append(blocks[a], b) },
         elems,
         likedByMinions, isFruit)
     // Note that there is no guarantee how the elements in a slice are ordered

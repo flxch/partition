@@ -59,6 +59,33 @@ func TestRefineInts(t *testing.T) {
     }
 }
 
+func TestRefinementInts(t *testing.T) {
+    n := 10
+    p := partition.NewRefinementInts(n)
+    if p.Len() != n {
+        t.Errorf("expected Len %d, got %d", n, p.Len())
+    }
+    if p.Count() != 1 {
+        t.Errorf("expected initial number of blocks 1, got %d", p.Count())
+    }
+
+    p.Refine([]int{0, 3, 5})
+    if p.Size(0) != 3 || p.Size(1) != 7 {
+        t.Errorf("unexpected sizes after refinement")
+    }
+    if p.Count() != 2 {
+        t.Errorf("expected number of blocks 2, got %d", p.Count())
+    }
+
+    if p.Equivalent(0, 1) {
+        t.Errorf("0 and 1 should not be equivalent")
+    }
+    if !p.Equivalent(0, 5) {
+        t.Errorf("0 and 5 should be equivalent")
+    }
+}
+
+
 func TestRefineStrings(t *testing.T) {
     elems := []string{"apple", "banana", "cherry", "date", "elderberry", "fig", "grape"}
     splitters := [][]string{

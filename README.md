@@ -44,7 +44,7 @@ func main() {
     // a single block.  Write the blocks of the resulting partition blocks to
     // the slice map at the end.
     blocks := make(map[string][]string, len(elems))
-    partition.RefineFn(func(a string) { blocks[a] = []string{a}}, func(a, b string) { blocks[a] = append(blocks[a], b) },
+    partition.RefineFunc(func(a string) { blocks[a] = []string{a}}, func(a, b string) { blocks[a] = append(blocks[a], b) },
         elems,
         likedByMinions, isFruit)
     // Note that there is no guarantee how the elements in a slice are ordered
