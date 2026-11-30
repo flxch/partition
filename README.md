@@ -7,6 +7,8 @@ coarse partition (all elements in one block) and iteratively splits
 blocks into smaller ones based on certain criteria, until a desired
 partitioning is achieved. Union-find (disjoint-set) data structure
 efficiently manage dynamic connectivity and component queries.
+Connectivity between elements is reflexive, symmetric, and transitive.
+Union-find starts with singletons and components can be merged.
 
 A prominent application of partition refinement is DFA
 minimization. See [Partition
