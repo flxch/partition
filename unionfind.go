@@ -322,3 +322,41 @@ func (u *UnionFind[T]) Apply(visited func(T) bool, apply func(T, T)) {
         }
     }
 }
+
+
+// Iterators
+
+// RepresentativeElems returns an iterator over the representatives of the
+// blocks.  There is no guarantee on the order of the elements.
+func (u *UnionFind[T]) RepresentativeElems() func(yield func(T) bool) {
+    return func(yield func(T) bool) {
+        for i, p := range u.parent {
+            if p < 0 {
+                if !yield(u.items[i]) {
+                    return
+                }
+            }
+        }
+    }
+}
+
+// BlockElems returns an iterator over all elements in the block containing x.
+// There is no guiarantee on the order of the elements.  If x is not tracked,
+// the iterator yields nothing.
+func (u *UnionFind[T]) BlockElems(x T) func(yield func(T) bool) {
+    return func(yield func(T) bool) {
+        i := u.findIndex(x)
+        if i < 0 {
+            return
+        }
+        root := u.findRootIndex(i)
+        for j := 0; j < len(u.parent); j++ {
+            if u.findRootIndex(j) == root {
+                if !yield(u.items[j]) {
+                    return
+                }
+            }
+        }
+    }
+}
+

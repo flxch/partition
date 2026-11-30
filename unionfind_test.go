@@ -154,3 +154,41 @@ func TestUnionFindEdgeCases(t *testing.T) {
         t.Errorf("expected negative constructor to yield 0 len")
     }
 }
+
+func TestUnionFindIterators(t *testing.T) {
+    uf := partition.NewUnionFindInt(6) // 0, 1, 2, 3, 4, 5
+    uf.Union(0, 1)
+    uf.Union(1, 2)
+    uf.Union(3, 4)
+    // Sets: {0,1,2}, {3,4}, {5}
+
+    // Test representative iterator
+    reps := make(map[int]bool)
+    for rep := range uf.RepresentativeElems() {
+        reps[rep] = true
+    }
+    if len(reps) != uf.Count() {
+        t.Errorf("expected %d representatives, got %d", uf.Count(), len(reps))
+    }
+
+    // Test block iterator for block containing 0
+    elemCount := 0
+    blockElements := make(map[int]bool)
+    for elem := range uf.BlockElems(0) {
+        blockElements[elem] = true
+        elemCount++
+    }
+    if elemCount != 3 || !blockElements[0] || !blockElements[1] || !blockElements[2] {
+        t.Errorf("unexpected block elements for 0: %v", blockElements)
+    }
+
+    // Test BlockElems for non-existent element
+    nonExistentCount := 0
+    for range uf.BlockElems(99) {
+        nonExistentCount++
+    }
+    if nonExistentCount != 0 {
+        t.Errorf("expected 0 elements for non-existent element, got %d", nonExistentCount)
+    }
+}
+
