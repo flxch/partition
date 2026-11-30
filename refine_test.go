@@ -83,6 +83,50 @@ func TestRefinementInts(t *testing.T) {
     if !p.Equivalent(0, 5) {
         t.Errorf("0 and 5 should be equivalent")
     }
+
+    // Test Iterators
+    repsCount := 0
+    for range p.RepresentativeElems() {
+        repsCount++
+    }
+    if repsCount != p.Count() {
+        t.Errorf("expected %d representatives, got %d", p.Count(), repsCount)
+    }
+
+    elemCount := 0
+    for range p.BlockElems(0) {
+        elemCount++
+    }
+    if elemCount != p.Size(0) {
+        t.Errorf("expected %d elements in block, got %d", p.Size(0), elemCount)
+    }
+
+    nonExistentCount := 0
+    for range p.BlockElems(99) {
+        nonExistentCount++
+    }
+    if nonExistentCount != 0 {
+        t.Errorf("expected 0 elements for non-tracked element")
+    }
+
+    // Test BlockElems early termination (break out of range loop)
+    terminatedCount := 0
+    for range p.BlockElems(0) {
+        terminatedCount++
+        break
+    }
+    if terminatedCount != 1 {
+        t.Errorf("expected early termination to yield 1 element, got %d", terminatedCount)
+    }
+
+    // Test singleton/non-refined element block elements iterator
+    singletonCount := 0
+    for range p.BlockElems(1) {
+        singletonCount++
+    }
+    if singletonCount != 7 {
+        t.Errorf("expected 7 elements for block containing 1, got %d", singletonCount)
+    }
 }
 
 

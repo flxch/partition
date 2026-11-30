@@ -4,7 +4,7 @@ package partition
 // Generic partition refinement for elements of type T.
 type Refinement[T comparable] struct {
     // The number of refinement steps carried out so far.
-    steps  int
+    steps int
     // Slice of blocks indexed by internal element index.
     hooks []*block[T]
     // Function mapping element T to its internal index (-1 if untracked).
@@ -334,3 +334,61 @@ func (p *Refinement[T]) newBlock(n int) *block[T] {
 func (p *Refinement[T]) recycleBlock(b *block[T]) {
     p.pool = append(p.pool, b)
 }
+
+
+// Iterators
+
+// RepresentativeElems returns an iterator over the representatives of the
+// blocks.  There is no guarantee on the order of the elements.
+func (p *Refinement[T]) RepresentativeElems() func(yield func(T) bool) {
+    p.next()
+    return func(yield func(T) bool) {
+        for idx, b := range p.hooks {
+            v := p.items[idx]
+            switch {
+            case b == nil || b.count == 1: // Singleton block.
+                if !yield(v) {
+                    return
+                }
+            case b.valid < p.steps:        // Nonsingleton block that we have not seen before.
+                if !yield(v) {
+                    return
+                }
+                b.valid = p.steps
+                b.first = v
+            }
+        }
+    }
+}
+
+// BlockElems returns an iterator over all elements in the block containing x.
+// There is no guarantee on the order of the elements.  If x is not tracked,
+// the iterator yields nothing.
+func (p *Refinement[T]) BlockElems(x T) func(yield func(T) bool) {
+    return func(yield func(T) bool) {
+        idx := p.index(x)
+        if idx < 0 {
+            return
+        }
+        b := p.hooks[idx]
+        if b == nil || b.count == 1 {
+            yield(x)
+            return
+        }
+
+        found := 0
+        for i, c := range p.hooks {
+            if c == b {
+                if !yield(p.items[i]) {
+                    return
+                }
+                found++
+                if found == b.count {
+                    break
+                }
+            }
+        }
+    }
+}
+
+
