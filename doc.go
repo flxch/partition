@@ -8,6 +8,8 @@ package partition
 // - Add unit tests for corner cases.
 // - Renaming: "class" instead of "block"?
 
-// - The partition refinement could be optimized for the common case T=int type
-//   and elems=0..n.  Instead of using a map one could use a slice where an
-//   element is also the slice index.
+// - Add fast path for partition refinement over a prefix of the integers.
+//   Instead of using a map use a slice where an element is also the slice
+//   index with the element's block.
+
+// - Add Iterators for the representatives and a block.

@@ -70,6 +70,11 @@ func NewRefinement[T comparable](elems []T) *Refinement[T] {
     return p
 }
 
+// Fast past for the type int and a prefix of the integers 0, ... n-1.
+//func NewRefinementInts(n int) *Refinement[int] {
+//    // ...
+//}
+
 
 // Next prepares for the next refinement step.  In particular, the split pointer
 // in each block becomes invalid.
