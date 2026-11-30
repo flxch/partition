@@ -86,9 +86,10 @@ func NewRefinement[T comparable](elems []T) *Refinement[T] {
     return p
 }
 
-// NewRefinementInts returns a partition optimized for contiguous integer elements
-// 0 through n-1. Operations on this structure bypass map lookups for maximum performance.
-func NewRefinementInts(n int) *Refinement[int] {
+// NewRefinementInt returns a partition optimized for contiguous integer
+// elements 0 through n-1. Operations on this structure bypass map lookups for
+// maximum performance.
+func NewRefinementInt(n int) *Refinement[int] {
     items := make([]int, n)
     for i := 0; i < n; i++ {
         items[i] = i

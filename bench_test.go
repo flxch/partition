@@ -74,17 +74,17 @@ func BenchmarkRefines(b *testing.B) {
     }
 }
 
-func BenchmarkRefinesInts(b *testing.B) {
+func BenchmarkRefinesInt(b *testing.B) {
     b.StopTimer()
 
     for q := 0; q < steps; q++ {
         b.Run(fmt.Sprintf("@%d", q), func(c *testing.B) {
-            // Measure the (q+1)st refinement step using NewRefinementInts.
+            // Measure the (q+1)st refinement step using NewRefinementInt.
             c.ReportAllocs()
             c.SetBytes(int64(c.N))
 
             for i := 0; i < c.N; i++ {
-                p := NewRefinementInts(size)
+                p := NewRefinementInt(size)
                 for s := 0; s < q; s++ {
                     p.Refine(splitter(size))
                 }

@@ -59,9 +59,9 @@ func TestRefineInts(t *testing.T) {
     }
 }
 
-func TestRefinementInts(t *testing.T) {
+func TestRefinementInt(t *testing.T) {
     n := 10
-    p := partition.NewRefinementInts(n)
+    p := partition.NewRefinementInt(n)
     if p.Len() != n {
         t.Errorf("expected Len %d, got %d", n, p.Len())
     }
