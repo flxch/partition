@@ -17,11 +17,12 @@ structure](https://en.wikipedia.org/wiki/Disjoint-set_data_structure).
 
 ## Package Features
 
+- High-performance, generic partition refinement and union-find data
+  structures
+- Iterators for partition refinement and union find.
+- Optimized fast path for the common case with integer elements from 0
+  to n-1, for some integer n.
 - Efficient partition refinement with memory pooling
-- Flexible API for refining partitions using sets, predicates, or
-  channels
-- High-performance, generic union-find (disjoint-set) data structure
-- Optimized fast path for integer elements (0..n-1) in union-find
 
 ## Partition Refinement Example
 
