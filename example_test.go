@@ -81,6 +81,49 @@ func ExampleRefineFunc() {
     // [icecream]
 }
 
+func ExampleRefinement() {
+    // Create a Refinement instance for integers 0..5 using NewRefinementInt.
+    p := partition.NewRefinementInt(6)
+
+    // Refine the partition with some splitters.
+    p.Refine([]int{0, 2, 4})
+    p.Refine([]int{1, 4})
+
+    fmt.Println("Number of blocks:", p.Count())
+
+    // Iterate over block representatives and block elements using the iterators
+    // for the Refinement type.
+    var blocks [][]int
+    for r := range p.RepresentativeElems() {
+        k := len(blocks)
+        blocks = append(blocks, []int{})
+        for elem := range p.BlockElems(r) {
+            // The first element of a block should be the smallest block
+            // element.
+            if len(blocks[k]) > 0 && elem < blocks[k][0] {
+                blocks[k] = append(blocks[k], blocks[k][0])
+                blocks[k][0] = elem
+            } else {
+                blocks[k] = append(blocks[k], elem)
+            }
+        }
+    }
+
+    // Print blocks.
+    for _, block := range blocks {
+        // The elements in the block might not be sorted.
+        slices.Sort(block)
+        fmt.Printf("Block %d: %v\n", block[0], block)
+    }
+
+    // Output:
+    // Number of blocks: 4
+    // Block 0: [0 2]
+    // Block 1: [1]
+    // Block 3: [3 5]
+    // Block 4: [4]
+}
+
 
 func ExampleNewUnionFindInt() {
     // The union-find implementation is optimized for a prefix of the integers.
@@ -110,7 +153,7 @@ func ExampleNewUnionFindInt() {
 }
 
 func ExampleUnionFind() {
-    // Create a union-find for strings
+    // Create a union-find for strings.
     uf := partition.NewUnionFind("banana", "apple", "tomato", "papaya", "icecream")
 
     // Merge some blocks.
