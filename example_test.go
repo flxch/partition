@@ -91,13 +91,13 @@ func ExampleRefinement() {
 
     fmt.Println("Number of blocks:", p.Count())
 
-    // Iterate over block representatives and block elements using the iterators
+    // Iterate over block root and block elements using the iterators
     // for the Refinement type.
     var blocks [][]int
-    for r := range p.RepresentativeElems() {
+    for r := range p.Roots() {
         k := len(blocks)
         blocks = append(blocks, []int{})
-        for elem := range p.BlockElems(r) {
+        for elem := range p.Block(r) {
             // The first element of a block should be the smallest block
             // element.
             if len(blocks[k]) > 0 && elem < blocks[k][0] {
@@ -166,7 +166,7 @@ func ExampleUnionFind() {
     fmt.Println("Size of the block that contains apple:", s)
     fmt.Println("Are banana and papaya in the same block?", uf.Equivalent("banana", "papaya"))
 
-    fmt.Println("Block representatives:", uf.Representatives())
+    fmt.Println("Block root elements:", uf.RootElems())
     fmt.Println("Blocks:")
     blocks := uf.Blocks()
     // To obtain a canonical presentation, sort each block and order the blocks
@@ -183,7 +183,7 @@ func ExampleUnionFind() {
     // Number of blocks: 2
     // Size of the block that contains apple: 4
     // Are banana and papaya in the same block? true
-    // Block representatives: [banana tomato]
+    // Block root elements: [banana tomato]
     // Blocks:
     // [apple banana icecream papaya]
     // [tomato]

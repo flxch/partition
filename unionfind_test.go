@@ -51,7 +51,7 @@ func TestUnionFindInt(t *testing.T) {
         t.Errorf("expected set size of merged component to be 4, got %d", uf.Size(0))
     }
 
-    if roots := uf.Representatives(); len(roots) != uf.Count() {
+    if roots := uf.RootElems(); len(roots) != uf.Count() {
         t.Errorf("expected %d roots, got %d", uf.Count(), len(roots))
     }
 
@@ -162,19 +162,19 @@ func TestUnionFindIterators(t *testing.T) {
     uf.Union(3, 4)
     // Sets: {0,1,2}, {3,4}, {5}
 
-    // Test representative iterator
+    // Test root iterator
     reps := make(map[int]bool)
-    for rep := range uf.RepresentativeElems() {
+    for rep := range uf.Roots() {
         reps[rep] = true
     }
     if len(reps) != uf.Count() {
-        t.Errorf("expected %d representatives, got %d", uf.Count(), len(reps))
+        t.Errorf("expected %d roots, got %d", uf.Count(), len(reps))
     }
 
     // Test block iterator for block containing 0
     elemCount := 0
     blockElements := make(map[int]bool)
-    for elem := range uf.BlockElems(0) {
+    for elem := range uf.Block(0) {
         blockElements[elem] = true
         elemCount++
     }
@@ -182,9 +182,9 @@ func TestUnionFindIterators(t *testing.T) {
         t.Errorf("unexpected block elements for 0: %v", blockElements)
     }
 
-    // Test BlockElems for non-existent element
+    // Test block iterator for non-existent element
     nonExistentCount := 0
-    for range uf.BlockElems(99) {
+    for range uf.Block(99) {
         nonExistentCount++
     }
     if nonExistentCount != 0 {

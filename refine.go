@@ -63,13 +63,7 @@ func RefineFunc[T comparable](head func(T), tail func(T, T), elems []T, splits .
 // elements.
 func NewRefinement[T comparable](elems []T) *Refinement[T] {
     m := make(map[T]int, len(elems))
-    items := make([]T, len(elems))
-    for i, v := range elems {
-        m[v] = i
-        items[i] = v
-    }
     p := &Refinement[T]{
-        steps:  0,
         hooks: make([]*block[T], len(elems)),
         index: func(v T) int {
             if idx, ok := m[v]; ok {
@@ -77,11 +71,18 @@ func NewRefinement[T comparable](elems []T) *Refinement[T] {
             }
             return -1
         },
-        items: items,
+        items: make([]T, len(elems)),
     }
-    b := p.newBlock(len(elems))
-    for i := range p.hooks {
-        p.hooks[i] = b
+    // Populate map and slices.
+    for i, v := range elems {
+        m[v] = i
+        p.items[i] = v
+    }
+    if len(elems) > 0 {
+        b := p.newBlock(len(elems))
+        for i := range p.hooks {
+            p.hooks[i] = b
+        }
     }
     return p
 }
@@ -90,12 +91,7 @@ func NewRefinement[T comparable](elems []T) *Refinement[T] {
 // elements 0 through n-1. Operations on this structure bypass map lookups for
 // maximum performance.
 func NewRefinementInt(n int) *Refinement[int] {
-    items := make([]int, n)
-    for i := 0; i < n; i++ {
-        items[i] = i
-    }
     p := &Refinement[int]{
-        steps: 0,
         hooks: make([]*block[int], n),
         index: func(v int) int {
             if v >= 0 && v < n {
@@ -103,7 +99,11 @@ func NewRefinementInt(n int) *Refinement[int] {
             }
             return -1
         },
-        items: items,
+        items: make([]int, n),
+    }
+    // Populate slices.
+    for i := 0; i < n; i++ {
+        p.items[i] = i
     }
     if n > 0 {
         b := p.newBlock(n)
@@ -281,10 +281,17 @@ func (p *Refinement[T]) Equivalent(x, y T) bool {
     return p.hooks[idx1] == p.hooks[idx2]
 }
 
-// Representatives returns a slice that contains for each block one
-// representatitive element.  There is no gurarantee on the order of the
-// elements in the returned slice.
-func (p *Refinement[T]) Representatives() []T {
+
+// Elems returns the elements over which the partition is defined, i.e., the
+// union of all blocks.
+func (p *Refinement[T]) Elems() []T {
+    return p.items
+}
+
+// RootElems returns a slice that contains for each block one element, i.e.,
+// block's root.  There is no gurarantee on the order of the elements in the
+// returned slice.
+func (p *Refinement[T]) RootElems() []T {
     r := make([]T, 0, p.Count())
     p.Apply(func(e T) { r = append(r, e) }, nil)
     return r
@@ -292,7 +299,7 @@ func (p *Refinement[T]) Representatives() []T {
 
 // Block returns the elements of the block that contains x.  If x is not
 // tracked, Block returns nil.
-func (p *Refinement[T]) Block(x T) []T {
+func (p *Refinement[T]) BlockElems(x T) []T {
     idx := p.index(x)
     if idx < 0 {
         return nil
@@ -339,9 +346,9 @@ func (p *Refinement[T]) recycleBlock(b *block[T]) {
 
 // Iterators
 
-// RepresentativeElems returns an iterator over the representatives of the
-// blocks.  There is no guarantee on the order of the elements.
-func (p *Refinement[T]) RepresentativeElems() func(yield func(T) bool) {
+// Roots returns an iterator over the root elements of the blocks.  There is no
+// guarantee on the order of the elements.
+func (p *Refinement[T]) Roots() func(yield func(T) bool) {
     p.next()
     return func(yield func(T) bool) {
         for idx, b := range p.hooks {
@@ -362,10 +369,10 @@ func (p *Refinement[T]) RepresentativeElems() func(yield func(T) bool) {
     }
 }
 
-// BlockElems returns an iterator over all elements in the block containing x.
-// There is no guarantee on the order of the elements.  If x is not tracked,
-// the iterator yields nothing.
-func (p *Refinement[T]) BlockElems(x T) func(yield func(T) bool) {
+// Block returns an iterator over all elements in the block containing x.  There
+// is no guarantee on the order of the elements.  If x is not tracked, the
+// iterator yields nothing.
+func (p *Refinement[T]) Block(x T) func(yield func(T) bool) {
     return func(yield func(T) bool) {
         idx := p.index(x)
         if idx < 0 {

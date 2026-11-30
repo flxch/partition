@@ -2,8 +2,8 @@ package partition
 
 // UnionFind represents a generic disjoint-set (union-find) data structure for
 // elements of any comparable type T. It supports near-constant time operations
-// for finding set representatives, merging sets, checking set connectivity, and
-// querying component sizes.
+// for finding set representatives (roots), merging sets, checking set
+// connectivity, and querying component sizes.
 //
 // Performance characteristics:
 //   - Space complexity: O(N) where N is the number of elements tracked.
@@ -183,9 +183,9 @@ func (u *UnionFind[T]) findRootIndex(i int) int {
 }
 
 
-// Find returns the representative element for the set containing x and the
-// number of elements in the block that contains x.  If x is not tracked by this
-// UnionFind instance, Find returns the zero value of T and 0.
+// Find returns the root element for the set containing x and the number of
+// elements in the block that contains x.  If x is not tracked by this UnionFind
+// instance, Find returns the zero value of T and 0.
 func (u *UnionFind[T]) Find(x T) (T, int) {
     if i := u.findIndex(x); i >= 0 {
         r := u.findRootIndex(i)
@@ -264,9 +264,14 @@ func (u *UnionFind[T]) Equivalent(x, y T) bool {
 }
 
 
-// Representatives returns a slice containing representative elements for all disjoint
-// sets.
-func (u *UnionFind[T]) Representatives() []T {
+// Elems returns the elements over which the partition is defined, i.e., the
+// union of all blocks.
+func (p *UnionFind[T]) Elems() []T {
+    return p.items
+}
+
+// RootElems returns a slice containing root elements for all disjoint sets.
+func (u *UnionFind[T]) RootElems() []T {
     roots := make([]T, 0, u.Count())
     for i, p := range u.parent {
         if p < 0 {
@@ -285,9 +290,9 @@ func (u *UnionFind[T]) Blocks() [][]T {
     u.Apply(func(x T) bool { _, ok := idx[x]; return ok },
         func(x, y T) {
             if x == y {
-                // y is the block's representative. Memorize that the block's
-                // representative was visited and add it to the slice.  r is the
-                // index at which the block's slice is stored in res.
+                // y is the block's root. Memorize that the block's root was
+                // visited and add it to the slice.  r is the index at which the
+                // block's slice is stored in res.
                 r := len(res)
                 idx[x] = r
                 res = append(res, append(make([]T, 0, -u.parent[r]), x))
@@ -301,23 +306,22 @@ func (u *UnionFind[T]) Blocks() [][]T {
 }
 
 // Apply executes the function apply function for each element in a block.  Its
-// first argument is the block's representative and the second argument the
-// element.  The apply function is called for the block's representative (first
-// and second argument) before it is called for the other block elements.  The
-// function visited must return true iff apply was already called for a block's
-// representative.  There is no guarantee on the order of the elements, except
-// that a block's representative is visited first.
+// first argument is the block's root and the second argument the element.  The
+// apply function is called for the block's root (first and second argument)
+// before it is called for the other block elements.  The function visited must
+// return true iff apply was already called for a block's root.  There is no
+// guarantee on the order of the elements, except that a block's root is visited
+// first.
 func (u *UnionFind[T]) Apply(visited func(T) bool, apply func(T, T)) {
     for i := 0; i < len(u.parent); i++ {
         r := u.findRootIndex(i)
         if !visited(u.items[r]) {
-            // Apply apply first to the block's representative if not already
-            // done previously.
+            // Apply apply first to the block's root if not already done
+            // previously.
             apply(u.items[r], u.items[r])
         }
         if i != r {
-            // The element at index i is not the block's representative.
-            // Apply apply.
+            // The element at index i is not the block's root.  Apply apply.
             apply(u.items[r], u.items[i])
         }
     }
@@ -326,9 +330,9 @@ func (u *UnionFind[T]) Apply(visited func(T) bool, apply func(T, T)) {
 
 // Iterators
 
-// RepresentativeElems returns an iterator over the representatives of the
-// blocks.  There is no guarantee on the order of the elements.
-func (u *UnionFind[T]) RepresentativeElems() func(yield func(T) bool) {
+// Roots returns an iterator over the root elements of the blocks.  There is no
+// guarantee on the order of the elements.
+func (u *UnionFind[T]) Roots() func(yield func(T) bool) {
     return func(yield func(T) bool) {
         for i, p := range u.parent {
             if p < 0 {
@@ -340,10 +344,10 @@ func (u *UnionFind[T]) RepresentativeElems() func(yield func(T) bool) {
     }
 }
 
-// BlockElems returns an iterator over all elements in the block containing x.
-// There is no guiarantee on the order of the elements.  If x is not tracked,
-// the iterator yields nothing.
-func (u *UnionFind[T]) BlockElems(x T) func(yield func(T) bool) {
+// Block returns an iterator over all elements in the block containing x.  There
+// is no guarante on the order of the elements.  If x is not tracked, the
+// iterator yields nothing.
+func (u *UnionFind[T]) Block(x T) func(yield func(T) bool) {
     return func(yield func(T) bool) {
         i := u.findIndex(x)
         if i < 0 {

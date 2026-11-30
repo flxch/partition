@@ -86,7 +86,7 @@ func TestRefinementInt(t *testing.T) {
 
     // Test Iterators
     repsCount := 0
-    for range p.RepresentativeElems() {
+    for range p.Roots() {
         repsCount++
     }
     if repsCount != p.Count() {
@@ -94,7 +94,7 @@ func TestRefinementInt(t *testing.T) {
     }
 
     elemCount := 0
-    for range p.BlockElems(0) {
+    for range p.Block(0) {
         elemCount++
     }
     if elemCount != p.Size(0) {
@@ -102,7 +102,7 @@ func TestRefinementInt(t *testing.T) {
     }
 
     nonExistentCount := 0
-    for range p.BlockElems(99) {
+    for range p.Block(99) {
         nonExistentCount++
     }
     if nonExistentCount != 0 {
@@ -111,7 +111,7 @@ func TestRefinementInt(t *testing.T) {
 
     // Test BlockElems early termination (break out of range loop)
     terminatedCount := 0
-    for range p.BlockElems(0) {
+    for range p.Block(0) {
         terminatedCount++
         break
     }
@@ -121,7 +121,7 @@ func TestRefinementInt(t *testing.T) {
 
     // Test singleton/non-refined element block elements iterator
     singletonCount := 0
-    for range p.BlockElems(1) {
+    for range p.Block(1) {
         singletonCount++
     }
     if singletonCount != 7 {
