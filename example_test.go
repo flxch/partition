@@ -188,3 +188,36 @@ func ExampleUnionFind() {
     // [apple banana icecream papaya]
     // [tomato]
 }
+
+
+func ExampleEulerTourTree() {
+    // ExampleEulerTourTree demonstrates usage.
+    ett := partition.NewEulerTourTree[string](func(a, b string) bool { return a < b })
+    ett.AddNode("A")
+    ett.AddNode("B")
+    ett.AddNode("C")
+    ett.AddNode("D")
+
+    ett.Link("A", "B")
+    ett.Link("B", "C")
+    ett.Link("C", "D")
+
+    fmt.Println("A equivalent to D?", ett.Equivalent("A", "D")) // true
+
+    root, _ := ett.Root("D")
+    fmt.Println("Root of D:", root) // Should be "A" (or the first added node in the component)
+
+    ett.Cut("B", "C")
+    fmt.Println("A equivalent to D after cut?", ett.Equivalent("A", "D")) // false
+
+    root, _ = ett.Root("D")
+    fmt.Println("Root of D after cut:", root) // Should be "C" or "D"
+
+    // Output:
+    // A equivalent to D? true
+    // Root of D: A
+    // A equivalent to D after cut? false
+    // Root of D after cut: C
+}
+
+

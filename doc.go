@@ -6,4 +6,5 @@ package partition
 
 // TODOs:
 // - Add unit tests for corner cases.
-// - Renaming: "class" instead of "block"?
+// - Add data structure for split, merge, and find (Euler Tour Trees or Link-Cut
+//   Trees).
