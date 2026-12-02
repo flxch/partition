@@ -192,3 +192,16 @@ func TestUnionFindIterators(t *testing.T) {
     }
 }
 
+func TestUnionFindBlocksPanic(t *testing.T) {
+    uf := partition.NewUnionFindInt(3)
+    uf.Union(1, 2)
+    uf.Union(0, 1)
+    // Now parent slice has positive index parent[0] = 1.
+    // Calling Blocks() previously panicked due to cap out of range.
+    blocks := uf.Blocks()
+    if len(blocks) != 1 {
+        t.Errorf("expected 1 block, got %d", len(blocks))
+    }
+}
+
+

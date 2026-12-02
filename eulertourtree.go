@@ -48,6 +48,79 @@ type EulerTourTree[T comparable] struct {
     less       func(T, T) bool
 }
 
+// neighbors yields all neighbors of curr (excluding parent) via fn.
+func (ett *EulerTourTree[T]) neighbors(curr, parent T, fn func(neighbor T) bool) {
+    for _, vis := range ett.nodeVisits[curr] {
+        if vis.Edge[0] == vis.Edge[1] {
+            continue
+        }
+        neighbor := vis.Edge[1]
+        if neighbor == curr {
+            neighbor = vis.Edge[0]
+        }
+        if neighbor != parent {
+            if !fn(neighbor) {
+                return
+            }
+        }
+    }
+}
+
+
+// eulerTourMaxStack is the maximum stack depth for DFS traversals in
+// EulerTourTree.  This limits the maximum depth of any tree in the forest. If a
+// tree exceeds this depth, traversal will be incomplete. Increase this value if
+// you expect deeper trees.
+const eulerTourMaxStack = 128
+type stack[T any] struct {
+    data [eulerTourMaxStack]T
+    top  int
+}
+
+func newStack[T any](first T) stack[T] {
+    var s stack[T]
+    s.push(first)
+    return s
+}
+
+func (s *stack[T]) push(v T) {
+    if s.top >= len(s.data) {
+        panic("EulerTourTree: stack overflow")
+    }
+    s.data[s.top] = v
+    s.top++
+}
+
+func (s *stack[T]) pop() (v T) {
+    if s.top == 0 {
+        panic("EulerTourTree: stack underflow")
+    }
+    s.top--
+    return s.data[s.top]
+}
+
+// dfs traverses the tree/forest from start, calling visit(curr, parent) for
+// each node.  If visit returns false, traversal does not recurse into that
+// node's children.
+func (ett *EulerTourTree[T]) dfs(start T, visit func(curr, parent T) bool) {
+    type elem struct{
+        curr   T
+        parent T
+    }
+
+    stk := newStack(elem{start, start})
+    for stk.top > 0 {
+        item := stk.pop()
+        if !visit(item.curr, item.parent) {
+            continue
+        }
+        ett.neighbors(item.curr, item.parent, func(neigh T) bool {
+            stk.push(elem{neigh, item.curr})
+            return true
+        })
+    }
+}
+
 
 // NewEulerTourTree constructs a new EulerTourTree.  The 'less' function is a
 // comparator for the base type T (e.g., string, int).  It is used for
@@ -94,10 +167,12 @@ func (ett *EulerTourTree[T]) Link(u, v T) error {
     ett.nodeVisits[u] = append(ett.nodeVisits[u], visitU)
     ett.nodeVisits[v] = append(ett.nodeVisits[v], visitV)
     ett.edgeVisits[ett.EdgeKey(u, v)] = [2]Visit[T]{visitU, visitV}
+
     return nil
 }
 
 // Cut removes the edge between u and v, splitting the tree.
+// TODO: rename Unlink, return bool (ok) instead of error
 func (ett *EulerTourTree[T]) Cut(u, v T) error {
     edge := ett.EdgeKey(u, v)
     visits, ok := ett.edgeVisits[edge]
@@ -111,6 +186,7 @@ func (ett *EulerTourTree[T]) Cut(u, v T) error {
     ett.nodeVisits[visitU.Node] = removeVisit(ett.nodeVisits[visitU.Node], visitU)
     ett.nodeVisits[visitV.Node] = removeVisit(ett.nodeVisits[visitV.Node], visitV)
     delete(ett.edgeVisits, edge)
+
     return nil
 }
 
@@ -129,31 +205,42 @@ func (ett *EulerTourTree[T]) Equivalent(u, v T) bool {
     if u == v {
         return true
     }
-    block := ett.BlockElems(u)
-    _, ok := block[v]
-    return ok
+    visitsU := ett.nodeVisits[u]
+    visitsV := ett.nodeVisits[v]
+    if len(visitsU) == 0 || len(visitsV) == 0 {
+        return false
+    }
+    found := false
+    ett.dfs(u, func(curr, parent T) bool {
+        if curr == v {
+            found = true
+            return false // stop traversal
+        }
+        return true
+    })
+    return found
 }
 
 // Root returns the root element of the block containing node.
 // The root is defined as the node of the first visit in the tour for this block.
 func (ett *EulerTourTree[T]) Root(node T) (T, error) {
-    block := ett.BlockElems(node)
-    if len(block) == 0 {
+    visits := ett.nodeVisits[node]
+    if len(visits) == 0 {
         var zero T
         return zero, fmt.Errorf("node not found")
     }
-    minIndex := -1
+    minIdx := -1
     var root T
-    ett.tour.Ascend(func(v Visit[T]) bool {
-        if _, ok := block[v.Node]; ok {
-            if minIndex == -1 || v.Index < minIndex {
-                minIndex = v.Index
-                root = v.Node
+    ett.dfs(node, func(curr, parent T) bool {
+        for _, vis := range ett.nodeVisits[curr] {
+            if minIdx == -1 || vis.Index < minIdx {
+                minIdx = vis.Index
+                root = vis.Node
             }
         }
         return true
     })
-    if minIndex == -1 {
+    if minIdx == -1 {
         var zero T
         return zero, fmt.Errorf("root not found")
     }
@@ -167,43 +254,34 @@ func (ett *EulerTourTree[T]) BlockElems(node T) map[T]struct{} {
         return nil
     }
     visited := make(map[T]struct{})
-    queue := []T{node}
-    visited[node] = struct{}{}
-
-    for len(queue) > 0 {
-        curr := queue[0]
-        queue = queue[1:]
-
-        for _, vis := range ett.nodeVisits[curr] {
-            if vis.Edge[0] != vis.Edge[1] {
-                neighbor := vis.Edge[1]
-                if neighbor == curr {
-                    neighbor = vis.Edge[0]
-                }
-                if _, seen := visited[neighbor]; !seen {
-                    visited[neighbor] = struct{}{}
-                    queue = append(queue, neighbor)
-                }
-            }
-        }
-    }
+    ett.dfs(node, func(curr, parent T) bool {
+        visited[curr] = struct{}{}
+        return true
+    })
     return visited
 }
 
 // Roots returns an iterator over the root elements of all blocks.
 func (ett *EulerTourTree[T]) Roots() func(yield func(T) bool) {
     return func(yield func(T) bool) {
-        seen := make(map[T]struct{})
+        seen := make(map[T]struct{}, len(ett.nodeVisits))
         for node := range ett.nodeVisits {
             if _, ok := seen[node]; ok {
                 continue
             }
-            block := ett.BlockElems(node)
-            for n := range block {
-                seen[n] = struct{}{}
-            }
-            root, err := ett.Root(node)
-            if err == nil {
+            minIdx := -1
+            var root T
+            ett.dfs(node, func(curr, parent T) bool {
+                seen[curr] = struct{}{}
+                for _, vis := range ett.nodeVisits[curr] {
+                    if minIdx == -1 || vis.Index < minIdx {
+                        minIdx = vis.Index
+                        root = vis.Node
+                    }
+                }
+                return true
+            })
+            if minIdx != -1 {
                 if !yield(root) {
                     return
                 }
@@ -214,12 +292,26 @@ func (ett *EulerTourTree[T]) Roots() func(yield func(T) bool) {
 
 // Block returns an iterator over all elements in the block containing x.
 func (ett *EulerTourTree[T]) Block(x T) func(yield func(T) bool) {
-    block := ett.BlockElems(x)
     return func(yield func(T) bool) {
-        for elem := range block {
-            if !yield(elem) {
-                return
+        visits := ett.nodeVisits[x]
+        if len(visits) == 0 {
+            return
+        }
+        seen := make(map[T]struct{})
+        stop := false
+        ett.dfs(x, func(curr, parent T) bool {
+            if _, ok := seen[curr]; ok {
+                return false
             }
+            seen[curr] = struct{}{}
+            if !yield(curr) {
+                stop = true
+                return false
+            }
+            return true
+        })
+        if stop {
+            return
         }
     }
 }

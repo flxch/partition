@@ -293,9 +293,8 @@ func (u *UnionFind[T]) Blocks() [][]T {
                 // y is the block's root. Memorize that the block's root was
                 // visited and add it to the slice.  r is the index at which the
                 // block's slice is stored in res.
-                r := len(res)
-                idx[x] = r
-                res = append(res, append(make([]T, 0, -u.parent[r]), x))
+                idx[x] = len(res)
+                res = append(res, append(make([]T, 0, u.Size(x)), x))
             } else {
                 // Add block element to the slice.
                 r := idx[x]
