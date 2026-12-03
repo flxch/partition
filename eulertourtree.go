@@ -58,51 +58,6 @@ type elem[T any] struct{
 }
 
 
-// neighbors yields all neighbors of curr (excluding parent) via fn.
-func (ett *EulerTourTree[T]) neighbors(curr, parent T, fn func(neighbor T) bool) {
-    for _, vis := range ett.nodeVisits[curr] {
-        if vis.Edge[0] == vis.Edge[1] {
-            continue
-        }
-        neighbor := vis.Edge[1]
-        if neighbor == curr {
-            neighbor = vis.Edge[0]
-        }
-        if neighbor != parent {
-            if !fn(neighbor) {
-                return
-            }
-        }
-    }
-}
-
-
-
-// dfs traverses the tree/forest from start, calling visit(curr, parent) for
-// each node.  If visit returns false, traversal does not recurse into that
-// node's children.
-func (ett *EulerTourTree[T]) dfs(start T, visit func(curr, parent T) bool) {
-    // Clear stack.
-    ett.dfsStack.Reset()
-    // Push start element of depth first search on the stack.
-    ett.dfsStack.Push(elem[T]{start, start})
-
-    for {
-        item, ok := ett.dfsStack.Pop()
-        if !ok {
-            break
-        }
-        if !visit(item.curr, item.parent) {
-            continue
-        }
-        ett.neighbors(item.curr, item.parent, func(neigh T) bool {
-            ett.dfsStack.Push(elem[T]{neigh, item.curr})
-            return true
-        })
-    }
-}
-
-
 // NewEulerTourTree constructs a new EulerTourTree.  The 'less' function is a
 // comparator for the base type T (e.g., string, int).  It is used for
 // canonicalizing edge keys and comparing elements of type T.
@@ -115,6 +70,46 @@ func NewEulerTourTree[T comparable](less func(T, T) bool) *EulerTourTree[T] {
         dfsStack:   stack.New[elem[T]](),
     }
 }
+
+
+// neighbors yields all neighbors of curr (excluding parent) via fn.
+func (ett *EulerTourTree[T]) neighbors(curr, parent T, fn func(T)) {
+    for _, vis := range ett.nodeVisits[curr] {
+        if vis.Edge[0] == vis.Edge[1] {
+            continue
+        }
+        neighbor := vis.Edge[1]
+        if neighbor == curr {
+            neighbor = vis.Edge[0]
+        }
+        if neighbor != parent {
+            fn(neighbor)
+        }
+    }
+}
+
+// dfs traverses the tree/forest from start, calling visit(curr, parent) for
+// each node.  If visit returns false, traversal does not recurse into that
+// node's children.
+func (ett *EulerTourTree[T]) dfs(start T, visit func(T, T) bool) {
+    // Clear stack.
+    ett.dfsStack.Reset()
+    // Push start element of depth first search on the stack.
+    ett.dfsStack.Push(elem[T]{start, start})
+
+    for {
+        item, ok := ett.dfsStack.Pop()
+        if !ok {
+            // Stack is empty, done.
+            break
+        }
+        if visit(item.curr, item.parent) {
+            ett.neighbors(item.curr, item.parent,
+                func(neigh T) { ett.dfsStack.Push(elem[T]{neigh, item.curr}) })
+        }
+    }
+}
+
 
 // EdgeKey returns a canonical representation for an undirected edge.
 func (ett *EulerTourTree[T]) EdgeKey(a, b T) [2]T {
