@@ -221,3 +221,33 @@ func ExampleEulerTourTree() {
 }
 
 
+type Item struct {
+    ID   int
+    Name string
+}
+
+func ExampleLinkCutTree() {
+    tree := partition.NewLinkCutTree[Item]()
+    a := Item{ID: 1, Name: "Root"}
+    b := Item{ID: 2, Name: "Child"}
+    c := Item{ID: 3, Name: "Leaf"}
+
+    tree.Add(a)
+    tree.Add(b)
+    tree.Add(c)
+
+    tree.Link(b, a)
+    tree.Link(c, b)
+
+    fmt.Println("Connected(a, c):", tree.Connected(a, c))
+    if lca, ok := tree.LCA(b, c); ok {
+        fmt.Println("LCA(b, c):", lca.ID, lca.Name)
+    }
+    if root, ok := tree.FindRoot(c); ok {
+        fmt.Println("Root(c):", root.ID, root.Name)
+    }
+    // Output:
+    // Connected(a, c): true
+    // LCA(b, c): 2 Child
+    // Root(c): 1 Root
+}
