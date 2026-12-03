@@ -18,7 +18,7 @@ type Refinement[T comparable] struct {
 type block[T comparable] struct {
     // The number of elements in the block.
     count int
-    // Pointer to the splitted block during a refinement.
+    // Pointer to the split block during a refinement.
     split *block[T]
     // The first block element.
     first T
@@ -148,7 +148,12 @@ func (p *Refinement[T]) Reset() {
     if len(p.items) > 0 {
         b := p.newBlock(len(p.items))
         for i, c := range p.hooks {
-            p.recycleBlock(c)
+            if c != nil {
+                c.count--
+                if c.count == 0 {
+                    p.recycleBlock(c)
+                }
+            }
             p.hooks[i] = b
         }
     }
@@ -284,15 +289,24 @@ func (p *Refinement[T]) Apply(head func(T), tail func(T, T)) {
 // Equivalent returns true if x and y are in the same block.  Equivalent returns
 // false, otherwise.  If x and y are not tracked, Equivalent returns also false.
 func (p *Refinement[T]) Equivalent(x, y T) bool {
-    idx1 := p.index(x)
-    if idx1 < 0 {
+    ix := p.index(x)
+    if ix < 0 {
+        // Element x not tracked.
         return false
     }
-    idx2 := p.index(y)
-    if idx2 < 0 {
+    iy := p.index(y)
+    if iy < 0 {
+        // Element y not tracked.
         return false
     }
-    return p.hooks[idx1] == p.hooks[idx2]
+    if x == y {
+        return true
+    }
+
+    // Note that if x (or y) the block could be nil
+    hx := p.hooks[ix]
+    hy := p.hooks[iy]
+    return hx != nil && hy != nil && hx == hy
 }
 
 
@@ -303,7 +317,7 @@ func (p *Refinement[T]) Elems() []T {
 }
 
 // RootElems returns a slice that contains for each block one element, i.e.,
-// block's root.  There is no gurarantee on the order of the elements in the
+// block's root.  There is no guarantee on the order of the elements in the
 // returned slice.
 func (p *Refinement[T]) RootElems() []T {
     r := make([]T, 0, p.Count())
@@ -394,7 +408,9 @@ func (p *Refinement[T]) Block(x T) func(yield func(T) bool) {
         }
         b := p.hooks[idx]
         if b == nil || b.count == 1 {
-            yield(x)
+            if !yield(x) {
+                return
+            }
             return
         }
 

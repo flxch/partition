@@ -19,11 +19,11 @@ type Visit[T comparable] struct {
 }
 
 // Compare implements ordering for Visit, required by tree.Tree.
-func (v Visit[T]) Compare(other Visit[T]) int {
-    if v.Index < other.Index {
+func (v Visit[T]) Compare(w Visit[T]) int {
+    if v.Index < w.Index {
         return -1
     }
-    if v.Index > other.Index {
+    if v.Index > w.Index {
         return 1
     }
     return 0
@@ -130,6 +130,8 @@ func (ett *EulerTourTree[T]) AddNode(node T) {
 // Link merges the trees containing u and v by adding an edge (u, v).
 func (ett *EulerTourTree[T]) Link(u, v T) error {
     if ett.Equivalent(u, v) {
+        // QUESTION: Why return an error? Either nothing or a bool, whether a
+        // link was added or not.
         return fmt.Errorf("nodes %v and %v are already connected", u, v)
     }
 
@@ -154,6 +156,8 @@ func (ett *EulerTourTree[T]) Cut(u, v T) error {
     edge := ett.EdgeKey(u, v)
     visits, ok := ett.edgeVisits[edge]
     if !ok {
+        // QUESTION: Why return an error? Either nothing or a bool, whether a
+        // link was removed or not.
         return fmt.Errorf("edge (%v, %v) not found", u, v)
     }
     visitU, visitV := visits[0], visits[1]
@@ -203,6 +207,7 @@ func (ett *EulerTourTree[T]) Equivalent(u, v T) bool {
 func (ett *EulerTourTree[T]) Root(node T) (T, error) {
     visits := ett.nodeVisits[node]
     if len(visits) == 0 {
+        // QUESTION: Why an error and not a bool?
         var zero T
         return zero, fmt.Errorf("node not found")
     }
@@ -218,6 +223,7 @@ func (ett *EulerTourTree[T]) Root(node T) (T, error) {
         return true
     })
     if minIdx == -1 {
+        // QUESTION: This seems like a bug. Shouldn't we panic here?
         var zero T
         return zero, fmt.Errorf("root not found")
     }

@@ -1,5 +1,10 @@
 package partition
 
+import (
+    "slices"
+)
+
+
 // UnionFind represents a generic disjoint-set (union-find) data structure for
 // elements of any comparable type T. It supports near-constant time operations
 // for finding set representatives (roots), merging sets, checking set
@@ -46,7 +51,7 @@ func NewUnionFind[T comparable](elems ...T) *UnionFind[T] {
 }
 
 // NewUnionFindInt creates a UnionFind structure optimized for contiguous
-// integer elements 0 through n-1.  Note that for n <- 0, no elements are
+// integer elements 0 through n-1.  Note that for n <= 0, no elements are
 // tracked.  Operations on this structure bypass map lookups for maximum
 // performance.
 func NewUnionFindInt(n int) *UnionFind[int] {
@@ -92,24 +97,18 @@ func (u *UnionFind[T]) Reset() {
 // int, v >= len(u.item), n.index == nil, and u.items is []int{0,1,...,n-1}, for
 // some n >=0.
 func (u *UnionFind[T]) addInts(v int) {
-    n := v - len(u.items) + 1
-    elems := make([]int, n)
-    parent := make([]int, n)
+    m, n := len(u.items), v - len(u.items) + 1
+    u.items = slices.Grow(u.items, n)
+    u.parent = slices.Grow(u.parent, n)
     for i := 0; i < n; i++ {
-        elems[i] = len(u.items) + i
-        parent[i] = -1
+        u.items = append(u.items, any(m+i).(T))
+        u.parent = append(u.parent, -1)
     }
-    items, ok := any(elems).([]T)
-    if !ok {
-        panic("failed to generalize type for item slice")
-    }
-    u.items = append(u.items, items...)
-    u.parent = append(u.parent, parent...)
     u.count += n
 }
 
 // populateIndexMap populates the index map if it was previously nil, i.e., when
-// fast-path where T is int and u.items is []{int{0,1,...,n-1}, for some n >= 0.
+// fast-path where T is int and u.items is []int{0,1,...,n-1}, for some n >= 0.
 func (u *UnionFind[T]) populateIndexMap() {
     u.index = make(map[T]int, len(u.items))
     for i, item := range u.items {
@@ -266,8 +265,8 @@ func (u *UnionFind[T]) Equivalent(x, y T) bool {
 
 // Elems returns the elements over which the partition is defined, i.e., the
 // union of all blocks.
-func (p *UnionFind[T]) Elems() []T {
-    return p.items
+func (u *UnionFind[T]) Elems() []T {
+    return u.items
 }
 
 // RootElems returns a slice containing root elements for all disjoint sets.
@@ -312,6 +311,36 @@ func (u *UnionFind[T]) Blocks() [][]T {
 // guarantee on the order of the elements, except that a block's root is visited
 // first.
 func (u *UnionFind[T]) Apply(visited func(T) bool, apply func(T, T)) {
+    if visited == nil && apply == nil {
+        // Special case: nothing to do.
+        return
+    }
+    if apply == nil {
+        // Special case: We call visited for each root element.  Note that
+        // visited might have side effects.
+        for i := 0; i < len(u.parent); i++ {
+            if r := u.findRootIndex(i); i == r {
+                visited(u.items[i])
+            }
+        }
+        return
+    }
+    if visited == nil {
+        // Special case: First call apply for all root elements. Then run again
+        // through the elements and call apply for the non-root elements.
+        for i := 0; i < len(u.parent); i++ {
+            if i == u.findRootIndex(i) {
+                apply(u.items[i], u.items[i])
+            }
+        }
+        for i := 0; i < len(u.parent); i++ {
+            if r := u.findRootIndex(i); i != r {
+                apply(u.items[r], u.items[i])
+            }
+        }
+        return
+    }
+
     for i := 0; i < len(u.parent); i++ {
         r := u.findRootIndex(i)
         if !visited(u.items[r]) {
