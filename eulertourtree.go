@@ -7,8 +7,29 @@ import (
 )
 
 
-// Visit represents a visit to a node in the Euler tour.
-type Visit[T comparable] struct {
+// EulerTourTree represents a generic Euler tour tree data structure for elements of
+// any comparable type T. It maintains a forest of trees supporting dynamic edge
+// insertions (Link), edge deletions (Cut), connectivity queries (Equivalent),
+// and block/component queries (Root, Block, Blocks) efficiently.
+type EulerTourTree[T comparable] struct {
+    // Underlying balanced binary search tree storing the Euler tour visits in
+    // order.
+    tour       *tree.Tree[visit[T]]
+    // Mapping from each element to all its visits in the tour.
+    nodeVisits map[T][]visit[T]
+    // Mapping from a canonical edge key to its two corresponding directed
+    // visits.
+    edgeVisits map[[2]T][2]visit[T]
+    // Counter for assigning unique sequential visit indices
+    nextIndex  int
+    // Comparator function for elements of type T.
+    less       func(T, T) bool
+    // DFS stack for traversals (reused, avoids allocation)
+    dfsStack   *stack.Stack[elem[T]]
+}
+
+// The struct type visit represents a visit to a node in the Euler tour.
+type visit[T comparable] struct {
     // The element/node being visited.
     Node  T
     // The undirected or directed edge this visit corresponds to (or [node,
@@ -18,54 +39,31 @@ type Visit[T comparable] struct {
     Index int
 }
 
-// Compare implements ordering for Visit, required by tree.Tree.
-func (v Visit[T]) Compare(w Visit[T]) int {
-    if v.Index < w.Index {
-        return -1
-    }
-    if v.Index > w.Index {
-        return 1
-    }
-    return 0
-}
-
-
-// EulerTourTree represents a generic Euler tour tree data structure for elements of
-// any comparable type T. It maintains a forest of trees supporting dynamic edge
-// insertions (Link), edge deletions (Cut), connectivity queries (Equivalent),
-// and block/component queries (Root, Block, Blocks) efficiently.
-type EulerTourTree[T comparable] struct {
-    // Underlying balanced binary search tree storing the Euler tour visits in
-    // order.
-    tour       *tree.Tree[Visit[T]]
-    // Mapping from each element to all its visits in the tour.
-    nodeVisits map[T][]Visit[T]
-    // Mapping from a canonical edge key to its two corresponding directed
-    // visits.
-    edgeVisits map[[2]T][2]Visit[T]
-    // Counter for assigning unique sequential visit indices
-    nextIndex  int
-    // Comparator function for elements of type T.
-    less       func(T, T) bool
-    // DFS stack for traversals (reused, avoids allocation)
-    dfsStack   *stack.Stack[elem[T]]
-}
-
-// Stack element.
+// Stack element for DFS.
 type elem[T any] struct{
     curr   T
     parent T
 }
 
 
+
 // NewEulerTourTree constructs a new EulerTourTree.  The 'less' function is a
 // comparator for the base type T (e.g., string, int).  It is used for
 // canonicalizing edge keys and comparing elements of type T.
 func NewEulerTourTree[T comparable](less func(T, T) bool) *EulerTourTree[T] {
+    cmp := func(v, w visit[T]) int {
+        if v.Index < w.Index {
+            return -1
+        }
+        if v.Index > w.Index {
+            return 1
+        }
+        return 0
+    }
     return &EulerTourTree[T]{
-        tour:       tree.New[Visit[T]](func(a, b Visit[T]) int { return a.Compare(b) }),
-        nodeVisits: make(map[T][]Visit[T]),
-        edgeVisits: make(map[[2]T][2]Visit[T]),
+        tour:       tree.New[visit[T]](cmp),
+        nodeVisits: make(map[T][]visit[T]),
+        edgeVisits: make(map[[2]T][2]visit[T]),
         less:       less,
         dfsStack:   stack.New[elem[T]](),
     }
@@ -111,17 +109,17 @@ func (ett *EulerTourTree[T]) dfs(start T, visit func(T, T) bool) {
 }
 
 
-// EdgeKey returns a canonical representation for an undirected edge.
-func (ett *EulerTourTree[T]) EdgeKey(a, b T) [2]T {
+// edgeKey returns a canonical representation for an undirected edge.
+func (ett *EulerTourTree[T]) edgeKey(a, b T) [2]T {
     if ett.less(a, b) {
         return [2]T{a, b}
     }
     return [2]T{b, a}
 }
 
-// AddNode adds a singleton node as a new tree in the forest.
-func (ett *EulerTourTree[T]) AddNode(node T) {
-    visit := Visit[T]{Node: node, Edge: [2]T{node, node}, Index: ett.nextIndex}
+// Add adds a singleton node as a new tree in the forest.
+func (ett *EulerTourTree[T]) Add(node T) {
+    visit := visit[T]{Node: node, Edge: [2]T{node, node}, Index: ett.nextIndex}
     ett.nextIndex++
     ett.tour.Insert(visit)
     ett.nodeVisits[node] = append(ett.nodeVisits[node], visit)
@@ -135,9 +133,9 @@ func (ett *EulerTourTree[T]) Link(u, v T) error {
         return fmt.Errorf("nodes %v and %v are already connected", u, v)
     }
 
-    visitU := Visit[T]{Node: u, Edge: [2]T{u, v}, Index: ett.nextIndex}
+    visitU := visit[T]{Node: u, Edge: [2]T{u, v}, Index: ett.nextIndex}
     ett.nextIndex++
-    visitV := Visit[T]{Node: v, Edge: [2]T{v, u}, Index: ett.nextIndex}
+    visitV := visit[T]{Node: v, Edge: [2]T{v, u}, Index: ett.nextIndex}
     ett.nextIndex++
 
     ett.tour.Insert(visitU)
@@ -145,7 +143,7 @@ func (ett *EulerTourTree[T]) Link(u, v T) error {
 
     ett.nodeVisits[u] = append(ett.nodeVisits[u], visitU)
     ett.nodeVisits[v] = append(ett.nodeVisits[v], visitV)
-    ett.edgeVisits[ett.EdgeKey(u, v)] = [2]Visit[T]{visitU, visitV}
+    ett.edgeVisits[ett.edgeKey(u, v)] = [2]visit[T]{visitU, visitV}
 
     return nil
 }
@@ -153,7 +151,7 @@ func (ett *EulerTourTree[T]) Link(u, v T) error {
 // Cut removes the edge between u and v, splitting the tree.
 // TODO: rename Unlink, return bool (ok) instead of error
 func (ett *EulerTourTree[T]) Cut(u, v T) error {
-    edge := ett.EdgeKey(u, v)
+    edge := ett.edgeKey(u, v)
     visits, ok := ett.edgeVisits[edge]
     if !ok {
         // QUESTION: Why return an error? Either nothing or a bool, whether a
@@ -172,7 +170,7 @@ func (ett *EulerTourTree[T]) Cut(u, v T) error {
 }
 
 // removeVisit removes a specific visit from a slice.
-func removeVisit[T comparable](visits []Visit[T], target Visit[T]) []Visit[T] {
+func removeVisit[T comparable](visits []visit[T], target visit[T]) []visit[T] {
     for i, v := range visits {
         if v == target {
             return append(visits[:i], visits[i+1:]...)

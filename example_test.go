@@ -193,10 +193,10 @@ func ExampleUnionFind() {
 func ExampleEulerTourTree() {
     // ExampleEulerTourTree demonstrates usage.
     ett := partition.NewEulerTourTree[string](func(a, b string) bool { return a < b })
-    ett.AddNode("A")
-    ett.AddNode("B")
-    ett.AddNode("C")
-    ett.AddNode("D")
+    ett.Add("A")
+    ett.Add("B")
+    ett.Add("C")
+    ett.Add("D")
 
     ett.Link("A", "B")
     ett.Link("B", "C")
