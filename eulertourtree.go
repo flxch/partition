@@ -3,6 +3,7 @@ package partition
 import (
     "fmt"
     "github.com/flxch/container/tree"
+    "github.com/flxch/container/stack"
 )
 
 
@@ -46,7 +47,16 @@ type EulerTourTree[T comparable] struct {
     nextIndex  int
     // Comparator function for elements of type T.
     less       func(T, T) bool
+    // DFS stack for traversals (reused, avoids allocation)
+    dfsStack   *stack.Stack[elem[T]]
 }
+
+// Stack element.
+type elem[T any] struct{
+    curr   T
+    parent T
+}
+
 
 // neighbors yields all neighbors of curr (excluding parent) via fn.
 func (ett *EulerTourTree[T]) neighbors(curr, parent T, fn func(neighbor T) bool) {
@@ -67,55 +77,26 @@ func (ett *EulerTourTree[T]) neighbors(curr, parent T, fn func(neighbor T) bool)
 }
 
 
-// eulerTourMaxStack is the maximum stack depth for DFS traversals in
-// EulerTourTree.  This limits the maximum depth of any tree in the forest. If a
-// tree exceeds this depth, traversal will be incomplete. Increase this value if
-// you expect deeper trees.
-const eulerTourMaxStack = 128
-type stack[T any] struct {
-    data [eulerTourMaxStack]T
-    top  int
-}
-
-func newStack[T any](first T) stack[T] {
-    var s stack[T]
-    s.push(first)
-    return s
-}
-
-func (s *stack[T]) push(v T) {
-    if s.top >= len(s.data) {
-        panic("EulerTourTree: stack overflow")
-    }
-    s.data[s.top] = v
-    s.top++
-}
-
-func (s *stack[T]) pop() (v T) {
-    if s.top == 0 {
-        panic("EulerTourTree: stack underflow")
-    }
-    s.top--
-    return s.data[s.top]
-}
 
 // dfs traverses the tree/forest from start, calling visit(curr, parent) for
 // each node.  If visit returns false, traversal does not recurse into that
 // node's children.
 func (ett *EulerTourTree[T]) dfs(start T, visit func(curr, parent T) bool) {
-    type elem struct{
-        curr   T
-        parent T
-    }
+    // Clear stack.
+    ett.dfsStack.Reset()
+    // Push start element of depth first search on the stack.
+    ett.dfsStack.Push(elem[T]{start, start})
 
-    stk := newStack(elem{start, start})
-    for stk.top > 0 {
-        item := stk.pop()
+    for {
+        item, ok := ett.dfsStack.Pop()
+        if !ok {
+            break
+        }
         if !visit(item.curr, item.parent) {
             continue
         }
         ett.neighbors(item.curr, item.parent, func(neigh T) bool {
-            stk.push(elem{neigh, item.curr})
+            ett.dfsStack.Push(elem[T]{neigh, item.curr})
             return true
         })
     }
@@ -131,6 +112,7 @@ func NewEulerTourTree[T comparable](less func(T, T) bool) *EulerTourTree[T] {
         nodeVisits: make(map[T][]Visit[T]),
         edgeVisits: make(map[[2]T][2]Visit[T]),
         less:       less,
+        dfsStack:   stack.New[elem[T]](),
     }
 }
 
