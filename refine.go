@@ -37,7 +37,7 @@ type SplitFunc[T comparable] func(T) bool
 // in each block, where tail's second argument is the block's first element.
 func Refine[T comparable](head func(T), tail func(T, T), elems []T, splits ...[]T) {
     if len(elems) > 0 {
-        p := NewRefinement(elems)
+        p := NewRefinement(elems...)
         for _, s := range splits {
             p.Refine(s)
         }
@@ -50,7 +50,7 @@ func Refine[T comparable](head func(T), tail func(T, T), elems []T, splits ...[]
 // carries out a refinement steps.
 func RefineFunc[T comparable](head func(T), tail func(T, T), elems []T, splits ...SplitFunc[T]) {
     if len(elems) > 0 {
-        p := NewRefinement(elems)
+        p := NewRefinement(elems...)
         for _, s := range splits {
             p.RefineFunc(s)
         }
@@ -61,7 +61,7 @@ func RefineFunc[T comparable](head func(T), tail func(T, T), elems []T, splits .
 
 // NewRefinement returns the partition with a single block that contains all
 // elements.
-func NewRefinement[T comparable](elems []T) *Refinement[T] {
+func NewRefinement[T comparable](elems ...T) *Refinement[T] {
     m := make(map[T]int, len(elems))
     p := &Refinement[T]{
         hooks: make([]*block[T], len(elems)),
