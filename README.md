@@ -21,10 +21,23 @@ structure](https://en.wikipedia.org/wiki/Disjoint-set_data_structure).
 
 - High-performance, generic partition refinement and union-find data
   structures
-- Iterators for partition refinement and union find.
-- Optimized fast path for the common case with integer elements from 0
-  to n-1, for some integer n.
-- Efficient partition refinement with memory pooling
+- Modern Go iterators for partition refinement and union find
+- Optimized contiguous integer fast-paths ($0 \dots n-1$) bypassing
+  generic map lookups
+- Efficient memory pooling for partition refinement blocks to minimize
+  allocations
+
+## Performance & Design
+
+The library is designed with a dual-mode architecture:
+1. **Generic Support**: Works seamlessly with any `comparable` Go type
+   using internal hash maps for element-to-index tracking.
+2. **Contiguous Integer Fast-Paths**: Specialized constructors
+   (`NewRefinementInt`, `NewUnionFindInt`) allow working directly with
+   dense integer ranges ($0 \dots n-1$), eliminating hash map overhead
+   and GC pressure through zero-allocation slice indexing.
+3. **Object Pooling**: Partition refinement internally pools block
+   allocations (`block[T]`) to accelerate iterative refinement loops.
 
 ## Partition Refinement Example
 
@@ -40,8 +53,8 @@ import (
 
 func main() {
     elems := []string{"banana", "apple", "tomato", "broccoli", "cucumber", "kiwi", "potato", "cherry", "orange", "icecream"}
-    likedByMinions := func(s string) bool { return s == "banana" || s == "apple" || s == "papaya" || s == "icecream" }
-    isFruit := func(s string) bool { return s == "apple" || s == "banana" || s == "kiwi" || s == "cherry" || s == "orange" }
+    likedByMinions := []string{"banana", "apple", "papaya", "icecream"}
+    isFruit := []string{"apple", "banana", "kiwi", "cherry", "orange"}
 
     // Refine set of elements, starting from the trivial partition consisting of
     // a single block.  Write the blocks of the resulting partition blocks to
@@ -49,7 +62,7 @@ func main() {
     blocks := make(map[string][]string, len(elems))
     partition.RefineFunc(func(a string) { blocks[a] = []string{a}}, func(a, b string) { blocks[a] = append(blocks[a], b) },
         elems,
-        likedByMinions, isFruit)
+        func(i int, s string) bool { return i == 1 && slices.Contains(likedByMinions, s) || i == 2 && slices.Contains(isFruit, s) })
     // Note that there is no guarantee how the elements in a slice are ordered
     // and at under which key a block appears in the map.
 
