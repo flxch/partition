@@ -3,6 +3,14 @@ package partition
 // Asynchronous, concurrent partition refinement with per-block iteration
 // numbers.
 //
+// Two entry points share one scheduler:
+//
+//   - RefineFunc/RefineFuncAsync: a boolean predicate compares each element
+//     with the block's representative (one class is split off per round).
+//   - RefineKey/RefineKeyAsync: a key function computes a signature per
+//     element and the block is split into one block per distinct signature
+//     (Moore refinement; fewer rounds, hence fewer tasks and re-queues).
+//
 // Model
 //
 // Every block B carries an iteration number iter(B). A task for B at level
@@ -38,6 +46,7 @@ package partition
 
 import (
 	"container/heap"
+	"encoding/binary"
 	"math"
 	"runtime"
 	"sync"
@@ -68,6 +77,7 @@ type pblock struct {
 	// immutable once the block is published.
 	born   int32
 	parent *pblock
+	id     uint64 // unique, immutable; identifies the block in ClassID
 }
 
 // ancestor returns the block that contained b's elements in the partition P_k.
@@ -85,6 +95,8 @@ type ParRefinement[T comparable] struct {
 	index       func(T) int
 	hooks       []atomic.Pointer[pblock] // element index -> block, never nil
 	staleAborts atomic.Int64
+	evals       atomic.Int64
+	nextID      atomic.Uint64 // block ids; the root has id 0
 }
 
 // NewParRefinement returns the trivial partition (one block) over elems. The
@@ -132,6 +144,10 @@ func (p *ParRefinement[T]) Len() int { return len(p.items) }
 // StaleAborts returns how many predicate evaluations were discarded because
 // they touched a block that was too old. It is a measure of wasted work.
 func (p *ParRefinement[T]) StaleAborts() int64 { return p.staleAborts.Load() }
+
+// Evaluations returns how many block evaluations (tasks) were executed,
+// including discarded ones. It measures the scheduling work of a refinement.
+func (p *ParRefinement[T]) Evaluations() int64 { return p.evals.Load() }
 
 // ---------------------------------------------------------------------------
 // View: what the split predicate sees.
@@ -204,6 +220,52 @@ func (v *View[T]) same(ix, iy int, bx, by *pblock) bool {
 		return false
 	}
 	return bx == by || bx.ancestor(v.iter) == by.ancestor(v.iter)
+}
+
+// ClassID identifies a block of the partition P_k. Two elements have the same
+// ClassID in a view iff they are equivalent in P_k.
+type ClassID uint64
+
+// Class returns the class of x in the partition P_k (k = Iter()). If x is
+// untracked it returns false. If the class is not known yet (x's block has not
+// reached level k) it returns false and marks the task stale.
+func (v *View[T]) Class(x T) (ClassID, bool) {
+	if v.stale {
+		return 0, false
+	}
+	i := v.p.index(x)
+	if i < 0 {
+		return 0, false
+	}
+	return v.classOf(i, v.p.hooks[i].Load())
+}
+
+// classOf is Class for the block b that was loaded from hooks[i]. The re-check
+// is needed even for a single element: if x left b at a level below k since b
+// was loaded, b.ancestor(k) is not x's class in P_k.
+func (v *View[T]) classOf(i int, b *pblock) (ClassID, bool) {
+	if !v.usable(b) {
+		return 0, false
+	}
+	if v.p.hooks[i].Load() != b {
+		v.stale = true
+		return 0, false
+	}
+	return ClassID(b.ancestor(v.iter).id), true
+}
+
+// Key is a comparable signature built from integers, for use as the key type
+// of RefineKey.
+type Key string
+
+// MakeKey builds a Key from parts, e.g., the acceptance flag and the classes of
+// the successors of a state.
+func MakeKey(parts ...uint64) Key {
+	buf := make([]byte, 0, 8*len(parts))
+	for _, x := range parts {
+		buf = binary.LittleEndian.AppendUint64(buf, x)
+	}
+	return Key(buf)
 }
 
 // ---------------------------------------------------------------------------
@@ -332,9 +394,81 @@ func RefineFuncAsync[T comparable](head func(T), tail func(T, T), elems []T,
 	p.Apply(head, tail)
 }
 
+// RefineKeyAsync refines the trivial partition over elems by signatures and
+// then calls head and tail as RefineFuncAsync does. In every round, a block is
+// split into one block per distinct value of key(v, x). key must be a
+// deterministic function of x and of the answers obtained through v (e.g.,
+// v.Class), and may be called again for the same element after a stale abort.
+// Elements with different keys are separated for good, so key must only
+// distinguish elements that really differ. workers <= 0 means GOMAXPROCS;
+// q == nil means a heap queue.
+func RefineKeyAsync[T, K comparable](head func(T), tail func(T, T), elems []T,
+	key func(*View[T], T) K, workers int, q TaskQueue) {
+	if len(elems) == 0 {
+		return
+	}
+	p := NewParRefinement(elems)
+	RefineKey(p, key, workers, q)
+	p.Apply(head, tail)
+}
+
 // RefineFunc refines the partition until it is stable, i.e., until every
-// block has been evaluated without a split against the final partition.
+// block has been evaluated without a split against the final partition. See
+// RefineFuncAsync for the requirements on split.
 func (p *ParRefinement[T]) RefineFunc(split func(*View[T], T) bool, workers int, q TaskQueue) {
+	p.run(func(v *View[T], b *pblock) [][]int {
+		var moved, kept []int
+		for _, i := range b.members {
+			if split(v, p.items[i]) {
+				moved = append(moved, i)
+			} else {
+				kept = append(kept, i)
+			}
+			if v.stale {
+				return nil
+			}
+		}
+		if len(moved) == 0 || len(kept) == 0 {
+			return nil
+		}
+		return [][]int{kept, moved}
+	}, workers, q)
+}
+
+// RefineKey refines p until it is stable, splitting blocks by signature. See
+// RefineKeyAsync for the requirements on key. (It is a function rather than a
+// method because methods cannot have type parameters.)
+func RefineKey[T, K comparable](p *ParRefinement[T], key func(*View[T], T) K, workers int, q TaskQueue) {
+	p.run(func(v *View[T], b *pblock) [][]int {
+		groupOf := make(map[K]int)
+		var groups [][]int
+		for _, i := range b.members {
+			k := key(v, p.items[i])
+			if v.stale {
+				return nil
+			}
+			g, ok := groupOf[k]
+			if !ok {
+				g = len(groups)
+				groupOf[k] = g
+				groups = append(groups, nil)
+			}
+			groups[g] = append(groups[g], i)
+		}
+		// groups[0] is the group of the block's first member (the
+		// representative); it keeps the identity of the block.
+		if len(groups) < 2 {
+			return nil
+		}
+		return groups
+	}, workers, q)
+}
+
+// run is the scheduler shared by RefineFunc and RefineKey. eval evaluates all
+// members of b against the partition seen through v. It returns the groups
+// into which b splits (groups[0] stays in b), or nil if b does not split. If
+// v.stale becomes true, eval must return at once; its result is discarded.
+func (p *ParRefinement[T]) run(eval func(v *View[T], b *pblock) [][]int, workers int, q TaskQueue) {
 	if len(p.items) == 0 {
 		return
 	}
@@ -400,30 +534,19 @@ func (p *ParRefinement[T]) RefineFunc(split func(*View[T], T) bool, workers int,
 				running++
 				mu.Unlock()
 
-				// 2. Evaluate the predicate without holding any lock. b is
-				// exclusively ours; other blocks are only read via atomics.
+				// 2. Evaluate without holding any lock. b is exclusively ours;
+				// other blocks are only read via atomics.
+				p.evals.Add(1)
 				k := t.level
 				v := &View[T]{p: p, blk: b, iter: k}
-				var moved, kept []int
-				for _, i := range b.members {
-					if split(v, p.items[i]) {
-						moved = append(moved, i)
-					} else {
-						kept = append(kept, i)
-					}
-					if v.stale {
-						break
-					}
-				}
+				groups := eval(v, b)
 
 				// 3. Publish the structural result (lock-free: b is ours).
-				didSplit := false
-				var nb *pblock
+				var created []*pblock
 				if v.stale {
 					p.staleAborts.Add(1)
-				} else if len(moved) > 0 && len(kept) > 0 {
-					nb = p.splitBlock(b, k, moved, kept)
-					didSplit = true
+				} else if len(groups) > 1 {
+					created = p.splitBlockN(b, k, groups)
 				} else {
 					// Unchanged: b is its own block in P_{k+1}.
 					b.iter.Store(nextIter(k, len(b.members)))
@@ -435,7 +558,7 @@ func (p *ParRefinement[T]) RefineFunc(split func(*View[T], T) bool, workers int,
 				switch {
 				case v.stale:
 					waiting = append(waiting, b)
-				case didSplit:
+				case created != nil:
 					if k > maxSplit {
 						maxSplit = k
 						pushAll(parked) // their evidence is outdated
@@ -444,8 +567,10 @@ func (p *ParRefinement[T]) RefineFunc(split func(*View[T], T) bool, workers int,
 					if b.size.Load() > 1 {
 						push(b)
 					}
-					if nb.size.Load() > 1 {
-						push(nb)
+					for _, nb := range created {
+						if nb.size.Load() > 1 {
+							push(nb)
+						}
 					}
 				case k >= maxSplit+1:
 					parked = append(parked, b) // stable w.r.t. current partition
@@ -464,22 +589,32 @@ func (p *ParRefinement[T]) RefineFunc(split func(*View[T], T) bool, workers int,
 	wg.Wait()
 }
 
-// splitBlock moves the elements in moved from b into a new block and returns
-// it. The new block is fully initialized (including born/parent) before its
-// hooks are published, and b's final level is stored last: until then b still
-// has level k, so a reader that needs P_{k+1} treats b as too old, and never
-// uses a half-finished split.
-func (p *ParRefinement[T]) splitBlock(b *pblock, k int32, moved, kept []int) *pblock {
-	nb := &pblock{members: moved, born: k + 1, parent: b}
-	nb.size.Store(int32(len(moved)))
-	nb.iter.Store(nextIter(k, len(moved)))
-	for _, i := range moved {
-		p.hooks[i].Store(nb)
+// splitBlockN splits b at level k into the given groups: groups[0] stays in b,
+// every other group becomes a new block (born at k+1, child of b), which is
+// returned. Each new block is fully initialized before its hooks are
+// published, and b's final level is stored last: until then b still has level
+// k, so a reader that needs P_{k+1} treats b as too old and never uses a
+// half-finished split.
+func (p *ParRefinement[T]) splitBlockN(b *pblock, k int32, groups [][]int) []*pblock {
+	created := make([]*pblock, 0, len(groups)-1)
+	for _, g := range groups[1:] {
+		nb := &pblock{members: g, born: k + 1, parent: b, id: p.nextID.Add(1)}
+		nb.size.Store(int32(len(g)))
+		nb.iter.Store(nextIter(k, len(g)))
+		for _, i := range g {
+			p.hooks[i].Store(nb)
+		}
+		created = append(created, nb)
 	}
-	b.members = kept
-	b.size.Store(int32(len(kept)))
-	b.iter.Store(nextIter(k, len(kept)))
-	return nb
+	b.members = groups[0]
+	b.size.Store(int32(len(groups[0])))
+	b.iter.Store(nextIter(k, len(groups[0])))
+	return created
+}
+
+// splitBlock is the two-way special case of splitBlockN.
+func (p *ParRefinement[T]) splitBlock(b *pblock, k int32, moved, kept []int) *pblock {
+	return p.splitBlockN(b, k, [][]int{kept, moved})[0]
 }
 
 // ---------------------------------------------------------------------------

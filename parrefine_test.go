@@ -168,6 +168,27 @@ func (d dfa) splitFor() func(*View[int], int) bool {
     }
 }
 
+// keyFor is the signature (Moore) variant of splitFor: the signature of a
+// state is its acceptance flag plus the P_k classes of its successors.
+func (d dfa) keyFor() func(*View[int], int) Key {
+    return func(v *View[int], s int) Key {
+        parts := make([]uint64, 0, 1+len(d.delta[s]))
+        if d.acc[s] {
+            parts = append(parts, 1)
+        } else {
+            parts = append(parts, 0)
+        }
+        for _, succ := range d.delta[s] {
+            c, ok := v.Class(succ)
+            if !ok {
+                return "" // stale: the task is retried, this result is dropped
+            }
+            parts = append(parts, uint64(c))
+        }
+        return MakeKey(parts...)
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Basic behaviour
 // ---------------------------------------------------------------------------
@@ -568,12 +589,230 @@ func TestSoak(t *testing.T) {
                 if !reflect.DeepEqual(normalize(n, p.Blocks()), want) {
                     bad++
                 }
+                p = NewParRefinement(ints(n))
+                RefineKey(p, d.keyFor(), 8, queues[rep%3].new(int64(rep)))
+                if !reflect.DeepEqual(normalize(n, p.Blocks()), want) {
+                    bad++
+                }
             }
         }
     }
-    t.Logf("bad=%d of 6000", bad)
+    t.Logf("bad=%d of 12000", bad)
     if bad > 0 {
         t.Fail()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Signature grouping (RefineKey)
+// ---------------------------------------------------------------------------
+
+func TestMakeKey(t *testing.T) {
+    if MakeKey(1, 2) == MakeKey(2, 1) || MakeKey(1, 2) != MakeKey(1, 2) || MakeKey(1) == MakeKey(1, 0) {
+        t.Fatal("MakeKey must be injective on sequences")
+    }
+}
+
+func TestKeyMultiwaySplitInOneRound(t *testing.T) {
+    // The key does not depend on the view: the root splits into 5 blocks in its
+    // first evaluation, and each block is evaluated once more (clean): 6 tasks.
+    for _, workers := range []int{1, 4} {
+        p := NewParRefinement(ints(200))
+        RefineKey(p, func(_ *View[int], x int) int { return x % 5 }, workers, nil)
+        if p.Count() != 5 {
+            t.Fatalf("want 5 blocks, got %d", p.Count())
+        }
+        if p.Evaluations() != 6 {
+            t.Fatalf("workers=%d: want 6 evaluations, got %d", workers, p.Evaluations())
+        }
+        for x := 0; x < 200; x += 7 {
+            for y := 0; y < 200; y += 11 {
+                if p.Equivalent(x, y) != (x%5 == y%5) {
+                    t.Fatalf("Equivalent(%d,%d) wrong", x, y)
+                }
+            }
+        }
+    }
+}
+
+func TestKeySingleKeyDoesNotSplit(t *testing.T) {
+    p := NewParRefinement(ints(30))
+    RefineKey(p, func(*View[int], int) int { return 7 }, 3, nil)
+    if p.Count() != 1 {
+        t.Fatalf("want 1 block, got %d", p.Count())
+    }
+}
+
+func TestKeyRepresentativeKeepsBlockIdentity(t *testing.T) {
+    p := NewParRefinement(ints(10))
+    root := p.hooks[0].Load()
+    RefineKey(p, func(_ *View[int], x int) int { return x % 2 }, 1, nil)
+    if p.hooks[0].Load() != root || p.hooks[2].Load() != root || p.hooks[1].Load() == root {
+        t.Fatal("the group of the first member must keep the block")
+    }
+}
+
+func TestKeyDFAMinimizationRandom(t *testing.T) {
+    rng := rand.New(rand.NewSource(4242))
+    for round := 0; round < 40; round++ {
+        n := 2 + rng.Intn(150)
+        k := 1 + rng.Intn(3)
+        d := randomDFA(rng, n, k, 0.3)
+        want := d.mooreReference()
+        for _, qf := range queues {
+            for _, workers := range []int{1, 2, 8} {
+                p := NewParRefinement(ints(n))
+                RefineKey(p, d.keyFor(), workers, qf.new(int64(round)))
+                got := normalize(n, p.Blocks())
+                if !reflect.DeepEqual(got, want) {
+                    t.Fatalf("round %d n=%d k=%d queue=%s workers=%d: partition differs\n got  %v\n want %v",
+                        round, n, k, qf.name, workers, got, want)
+                }
+            }
+        }
+    }
+}
+
+func TestKeyDFAChainAndCopies(t *testing.T) {
+    // chain: all states pairwise distinguishable
+    const n = 300
+    chain := dfa{delta: make([][]int, n), acc: make([]bool, n)}
+    for s := 0; s < n; s++ {
+        chain.delta[s] = []int{min(s+1, n-1)}
+    }
+    chain.acc[n-1] = true
+    // copies of a cycle: many equivalent states
+    const cycle, copies = 7, 40
+    m := cycle * copies
+    cyc := dfa{delta: make([][]int, m), acc: make([]bool, m)}
+    for c := 0; c < copies; c++ {
+        for i := 0; i < cycle; i++ {
+            s := c*cycle + i
+            cyc.delta[s] = []int{c*cycle + (i+1)%cycle}
+            cyc.acc[s] = i == 0
+        }
+    }
+    for _, qf := range queues {
+        for _, workers := range []int{1, 4, 16} {
+            p := NewParRefinement(ints(n))
+            RefineKey(p, chain.keyFor(), workers, qf.new(3))
+            if p.Count() != n {
+                t.Fatalf("chain %s/%d: want %d blocks, got %d", qf.name, workers, n, p.Count())
+            }
+            p = NewParRefinement(ints(m))
+            RefineKey(p, cyc.keyFor(), workers, qf.new(3))
+            if p.Count() != cycle || !reflect.DeepEqual(normalize(m, p.Blocks()), cyc.mooreReference()) {
+                t.Fatalf("cycles %s/%d: want %d blocks, got %d", qf.name, workers, cycle, p.Count())
+            }
+        }
+    }
+}
+
+func TestRefineKeyAsyncWrapper(t *testing.T) {
+    rng := rand.New(rand.NewSource(78))
+    n := 120
+    d := randomDFA(rng, n, 2, 0.4)
+    blocks := collectBlocks(func(head func(int), tail func(int, int)) {
+        RefineKeyAsync(head, tail, ints(n), d.keyFor(), 4, NewFIFOQueue())
+    })
+    if !reflect.DeepEqual(normalize(n, blocks), d.mooreReference()) {
+        t.Fatal("wrapper result differs from Moore reference")
+    }
+    called := false
+    RefineKeyAsync(func(int) { called = true }, nil, nil, d.keyFor(), 2, nil)
+    if called {
+        t.Fatal("empty input must not call head")
+    }
+}
+
+// Both approaches compute the same coarsest partition; grouping needs fewer
+// tasks. (The task counts depend on scheduling, so they are only logged.)
+func TestKeyAgreesWithFunc(t *testing.T) {
+    rng := rand.New(rand.NewSource(31))
+    for round := 0; round < 20; round++ {
+        n := 50 + rng.Intn(200)
+        d := randomDFA(rng, n, 2, 0.5)
+        a := NewParRefinement(ints(n))
+        a.RefineFunc(d.splitFor(), 4, nil)
+        b := NewParRefinement(ints(n))
+        RefineKey(b, d.keyFor(), 4, nil)
+        if !reflect.DeepEqual(normalize(n, a.Blocks()), normalize(n, b.Blocks())) {
+            t.Fatalf("round %d: Func and Key disagree", round)
+        }
+        if round == 0 {
+            t.Logf("n=%d: Func evaluations=%d, Key evaluations=%d", n, a.Evaluations(), b.Evaluations())
+        }
+    }
+}
+
+func TestViewClass(t *testing.T) {
+    p := NewParRefinement(ints(4))
+    root := p.hooks[0].Load()
+    // Level 0: root split into {0,1} and {2,3}; level 1: {2,3} into {2}, {3}.
+    nb := p.splitBlock(root, 0, []int{2, 3}, []int{0, 1})
+    nb2 := p.splitBlock(nb, 1, []int{3}, []int{2})
+    root.iter.Store(2)
+    _ = nb2
+    cls := func(k int32, x int) (ClassID, bool) {
+        v := &View[int]{p: p, blk: root, iter: k}
+        return v.Class(x)
+    }
+    same := func(k int32, x, y int) bool {
+        cx, ok1 := cls(k, x)
+        cy, ok2 := cls(k, y)
+        if !ok1 || !ok2 {
+            t.Fatalf("level %d: class of %d or %d unknown", k, x, y)
+        }
+        return cx == cy
+    }
+    if !same(0, 0, 3) || !same(0, 2, 3) {
+        t.Fatal("P_0 has a single class")
+    }
+    if !same(1, 2, 3) || same(1, 0, 2) || !same(1, 0, 1) {
+        t.Fatal("P_1 must be {01}{23}")
+    }
+    if same(2, 2, 3) || same(2, 0, 2) || !same(2, 0, 1) {
+        t.Fatal("P_2 must be {01}{2}{3}")
+    }
+    // Class agrees with Equivalent.
+    for k := int32(0); k <= 2; k++ {
+        for x := 0; x < 4; x++ {
+            for y := 0; y < 4; y++ {
+                v := &View[int]{p: p, blk: root, iter: k}
+                if v.Equivalent(x, y) != same(k, x, y) {
+                    t.Fatalf("level %d: Class and Equivalent disagree on %d,%d", k, x, y)
+                }
+            }
+        }
+    }
+    // Too old: level 3 is not known for the block {0,1} (level 2).
+    v := &View[int]{p: p, blk: root, iter: 3}
+    if _, ok := v.Class(0); ok || !v.stale {
+        t.Fatal("a block that has not reached the level must make the view stale")
+    }
+    // Untracked elements have no class and do not make the view stale.
+    v = &View[int]{p: p, blk: root, iter: 0}
+    if _, ok := v.Class(99); ok || v.stale {
+        t.Fatal("untracked element")
+    }
+}
+
+func TestViewClassTornRead(t *testing.T) {
+    p := NewParRefinement(ints(4))
+    root := p.hooks[0].Load()
+    loaded := p.hooks[0].Load()                           // reader loads x=0's block (root) ...
+    nb := p.splitBlock(root, 0, []int{0, 1}, []int{2, 3}) // ... x=0 leaves it
+    root.iter.Store(2)
+    nb.iter.Store(2)
+    v := &View[int]{p: p, blk: root, iter: 2}
+    if _, ok := v.classOf(0, loaded); ok || !v.stale {
+        t.Fatal("a stale block pointer must not yield a class")
+    }
+    v = &View[int]{p: p, blk: root, iter: 2}
+    c0, ok0 := v.Class(0)
+    c2, ok2 := v.Class(2)
+    if !ok0 || !ok2 || c0 == c2 {
+        t.Fatal("0 and 2 are in different classes of P_2")
     }
 }
 
@@ -581,16 +820,30 @@ func TestSoak(t *testing.T) {
 // Benchmarks: compare queues and worker counts on a costly predicate.
 // ---------------------------------------------------------------------------
 
-func BenchmarkParRefine(b *testing.B) {
+func BenchmarkRefineDFA(b *testing.B) {
     rng := rand.New(rand.NewSource(1))
     n := 3000
     d := randomDFA(rng, n, 3, 0.5)
     for _, qf := range queues[:2] {
         for _, workers := range []int{1, 4, 8} {
-            b.Run(qf.name+"/w"+string(rune('0'+workers)), func(b *testing.B) {
+            b.Run("func/"+qf.name+"/w"+string(rune('0'+workers)), func(b *testing.B) {
+                b.ReportAllocs()
+                b.SetBytes(int64(b.N))
+
+                b.ResetTimer()
                 for i := 0; i < b.N; i++ {
                     p := NewParRefinement(ints(n))
                     p.RefineFunc(d.splitFor(), workers, qf.new(1))
+                }
+            })
+            b.Run("key/"+qf.name+"/w"+string(rune('0'+workers)), func(b *testing.B) {
+                b.ReportAllocs()
+                b.SetBytes(int64(b.N))
+
+                b.ResetTimer()
+                for i := 0; i < b.N; i++ {
+                    p := NewParRefinement(ints(n))
+                    RefineKey(p, d.keyFor(), workers, qf.new(1))
                 }
             })
         }
