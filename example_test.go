@@ -19,7 +19,6 @@ func sortedBlocks(blocks [][]int) [][]int {
     return blocks
 }
 
-
 // Minimize a DFA: states 0..3 form a cycle 0 -> 1 -> 2 -> 3 -> 0 over a single
 // letter, and states 0 and 2 are accepting. Opposite states behave the same,
 // so the minimal automaton has two states: {0, 2} and {1, 3}.
@@ -106,6 +105,24 @@ func ExampleParRefinement_RefineFunc() {
     // blocks: 3
     // 0 ~ 6: true
     // 0 ~ 1: false
+    // [[0 3 6 9] [1 4 7] [2 5 8]]
+}
+
+// RefineKey splits a block into one block per distinct key. The key type is
+// inferred from the key function (generic methods need Go 1.27). Here the key
+// does not depend on the view, so the root block splits into all three blocks
+// at once: one task for the root plus one clean check per new block.
+func ExampleParRefinement_RefineKey() {
+    p := partition.NewParRefinement([]int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9})
+
+    p.RefineKey(func(_ *partition.View[int], x int) int { return x % 3 }, 2, nil)
+
+    fmt.Println("blocks:", p.Count())
+    fmt.Println("tasks:", p.Evaluations())
+    fmt.Println(sortedBlocks(p.Blocks()))
+    // Output:
+    // blocks: 3
+    // tasks: 4
     // [[0 3 6 9] [1 4 7] [2 5 8]]
 }
 

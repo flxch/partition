@@ -45,12 +45,13 @@ package partition
 // scheduler state (queue, parked, waiting, counters).
 
 import (
-	"container/heap"
 	"encoding/binary"
 	"math"
 	"runtime"
 	"sync"
 	"sync/atomic"
+
+	"github.com/flxch/container/queue"
 )
 
 const (
@@ -287,87 +288,20 @@ func (t Task) Level() int { return int(t.level) }
 // performance knob (it influences the number of stale aborts), not a
 // correctness issue. A queue must not be reused across RefineFunc calls while
 // it is non-empty.
-type TaskQueue interface {
-	Push(Task)
-	Pop() (Task, bool) // false if the queue is empty
-	Len() int
-}
-
-type fifoQueue struct {
-	buf  []Task
-	head int
-}
+//
+// TaskQueue is an instantiation of the generic queue.Queue, so the FIFO and
+// heap implementations of package queue (and any other queue.Queue[Task]) can
+// be used.
+type TaskQueue = queue.Queue[Task]
 
 // NewFIFOQueue returns a first-in-first-out queue.
-func NewFIFOQueue() TaskQueue { return &fifoQueue{} }
-
-func (q *fifoQueue) Len() int { return len(q.buf) - q.head }
-
-func (q *fifoQueue) Push(t Task) { q.buf = append(q.buf, t) }
-
-func (q *fifoQueue) Pop() (Task, bool) {
-	if q.Len() == 0 {
-		return Task{}, false
-	}
-	t := q.buf[q.head]
-	q.buf[q.head] = Task{} // release the block reference
-	q.head++
-	// Compact once the consumed prefix dominates, so memory does not leak.
-	if q.head > 64 && q.head*2 >= len(q.buf) {
-		n := copy(q.buf, q.buf[q.head:])
-		clear(q.buf[n:])
-		q.buf, q.head = q.buf[:n], 0
-	}
-	return t, true
-}
-
-type heapItem struct {
-	Task
-	seq uint64 // insertion order: ties are broken FIFO for stability
-}
-
-type taskHeap []heapItem
-
-func (h taskHeap) Len() int { return len(h) }
-func (h taskHeap) Less(i, j int) bool {
-	if h[i].level != h[j].level {
-		return h[i].level < h[j].level
-	}
-	return h[i].seq < h[j].seq
-}
-func (h taskHeap) Swap(i, j int) { h[i], h[j] = h[j], h[i] }
-func (h *taskHeap) Push(x any)   { *h = append(*h, x.(heapItem)) }
-func (h *taskHeap) Pop() any {
-	old := *h
-	n := len(old)
-	x := old[n-1]
-	old[n-1] = heapItem{}
-	*h = old[:n-1]
-	return x
-}
-
-type heapQueue struct {
-	h   taskHeap
-	seq uint64
-}
+func NewFIFOQueue() TaskQueue { return queue.NewFIFO[Task]() }
 
 // NewHeapQueue returns a priority queue that pops the task with the lowest
 // level first (FIFO among equal levels). Lagging blocks run first, which
 // minimizes stale aborts.
-func NewHeapQueue() TaskQueue { return &heapQueue{} }
-
-func (q *heapQueue) Len() int { return len(q.h) }
-
-func (q *heapQueue) Push(t Task) {
-	q.seq++
-	heap.Push(&q.h, heapItem{Task: t, seq: q.seq})
-}
-
-func (q *heapQueue) Pop() (Task, bool) {
-	if len(q.h) == 0 {
-		return Task{}, false
-	}
-	return heap.Pop(&q.h).(heapItem).Task, true
+func NewHeapQueue() TaskQueue {
+	return queue.NewHeap(func(a, b Task) bool { return a.level < b.level })
 }
 
 // ---------------------------------------------------------------------------
@@ -408,7 +342,7 @@ func RefineKeyAsync[T, K comparable](head func(T), tail func(T, T), elems []T,
 		return
 	}
 	p := NewParRefinement(elems)
-	RefineKey(p, key, workers, q)
+	p.RefineKey(key, workers, q)
 	p.Apply(head, tail)
 }
 
@@ -436,9 +370,9 @@ func (p *ParRefinement[T]) RefineFunc(split func(*View[T], T) bool, workers int,
 }
 
 // RefineKey refines p until it is stable, splitting blocks by signature. See
-// RefineKeyAsync for the requirements on key. (It is a function rather than a
-// method because methods cannot have type parameters.)
-func RefineKey[T, K comparable](p *ParRefinement[T], key func(*View[T], T) K, workers int, q TaskQueue) {
+// RefineKeyAsync for the requirements on key. The key type K is inferred from
+// key. (A method with its own type parameter requires Go 1.27.)
+func (p *ParRefinement[T]) RefineKey[K comparable](key func(*View[T], T) K, workers int, q TaskQueue) {
 	p.run(func(v *View[T], b *pblock) [][]int {
 		groupOf := make(map[K]int)
 		var groups [][]int
