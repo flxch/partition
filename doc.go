@@ -28,6 +28,6 @@ package partition
 // TODOs:
 //
 // - RefineFunc with a single function for refinement and one for termination.
-// - Parallelize partition refinement with workers.
 // - Add unit tests for corner cases.
+// - Benchmarking and profiling.
 

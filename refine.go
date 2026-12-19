@@ -74,7 +74,6 @@ func NewRefinement[T comparable](elems ...T) *Refinement[T] {
             return -1
         },
     }
-
     b := p.newBlock(n, elems[0], 0)
     for i, v := range elems {
         m[v] = i
@@ -106,7 +105,6 @@ func NewRefinementInt(n int) *Refinement[int] {
             return -1
         },
     }
-
     b := p.newBlock(n, 0, 0)
     for i := 0; i < n; i++ {
         p.items[i] = i
