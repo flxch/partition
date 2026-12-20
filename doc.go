@@ -4,7 +4,7 @@ package partition
 // algorithms for set partition refinement and disjoint-set (union-find)
 // management.
 //
-//  Core Data Structures
+// Core Data Structures
 //
 // 1. Refinement[T comparable] / RefinementInt:
 //    Implements set partition refinement, starting from a trivial partition where
@@ -27,7 +27,6 @@ package partition
 //
 // TODOs:
 //
-// - RefineFunc with a single function for refinement and one for termination.
-// - Add unit tests for corner cases.
 // - Benchmarking and profiling.
+// - Extend documentation, e.g., ParRefinement[T] in README.md and doc.go.
 

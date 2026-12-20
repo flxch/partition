@@ -4,11 +4,11 @@ import (
     "math/rand"
     "reflect"
     "testing"
-
     "github.com/flxch/partition"
 )
 
-// Tests of the sequential Refinement. They use the helpers of par_refine_test.go
+
+// Tests of the sequential Refinement. They use the helpers of parrefine_test.go
 // (dfa, randomDFA, mooreReference, normalize, collectBlocks, ints).
 
 // ---------------------------------------------------------------------------
@@ -657,7 +657,3 @@ func TestSeqUntrackedElements(t *testing.T) {
         t.Fatalf("untracked elements must be ignored (Count=%d)", p.Count())
     }
 }
-
-// ---------------------------------------------------------------------------
-// Benchmarks
-// ---------------------------------------------------------------------------
