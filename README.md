@@ -101,7 +101,7 @@ import (
 
 func main() {
     // Create a union-find for strings.
-    uf := partition.NewUnionFind("banana", "apple", "tomato", "papaya", "icecream")
+    uf := partition.NewUnionFind([]string{"banana", "apple", "tomato", "papaya", "icecream"})
 
     // Merge some blocks.
     uf.Union("banana", "apple")

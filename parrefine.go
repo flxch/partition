@@ -45,86 +45,86 @@ package partition
 // scheduler state (queue, parked, waiting, counters).
 
 import (
-	"encoding/binary"
-	"math"
-	"runtime"
-	"sync"
-	"sync/atomic"
+    "encoding/binary"
+    "math"
+    "runtime"
+    "sync"
+    "sync/atomic"
 
-	"github.com/flxch/container/queue"
+    "github.com/flxch/container/queue"
 )
 
 const (
-	// finalIter marks blocks that can never split again (singletons).
-	finalIter int32 = math.MaxInt32
+    // finalIter marks blocks that can never split again (singletons).
+    finalIter int32 = math.MaxInt32
 )
 
 // nextIter is the level of a block with n elements that was produced by a
 // round at level k.
 func nextIter(k int32, n int) int32 {
-	if n <= 1 {
-		return finalIter
-	}
-	return k + 1
+    if n <= 1 {
+        return finalIter
+    }
+    return k + 1
 }
 
 type pblock struct {
-	iter    atomic.Int32 // refinement level this block is valid for
-	size    atomic.Int32 // number of elements; readable by any worker
-	members []int        // element indices; touched only by the owning task
-	// born is the level at which the block came into existence as a block of
-	// its own (the root is born at 0, the new block of a split at level k is
-	// born at k+1); parent is the block it was split off from. Both are
-	// immutable once the block is published.
-	born   int32
-	parent *pblock
-	id     uint64 // unique, immutable; identifies the block in ClassID
+    iter    atomic.Int32 // refinement level this block is valid for
+    size    atomic.Int32 // number of elements; readable by any worker
+    members []int        // element indices; touched only by the owning task
+    // born is the level at which the block came into existence as a block of
+    // its own (the root is born at 0, the new block of a split at level k is
+    // born at k+1); parent is the block it was split off from. Both are
+    // immutable once the block is published.
+    born   int32
+    parent *pblock
+    id     uint64 // unique, immutable; identifies the block in ClassID
 }
 
 // ancestor returns the block that contained b's elements in the partition P_k.
 func (b *pblock) ancestor(k int32) *pblock {
-	for b.born > k {
-		b = b.parent
-	}
-	return b
+    for b.born > k {
+        b = b.parent
+    }
+    return b
 }
 
 // ParRefinement is a partition that is refined by several workers. Unlike
 // Refinement it must not be used by multiple goroutines outside RefineFunc.
 type ParRefinement[T comparable] struct {
-	items       []T
-	index       func(T) int
-	hooks       []atomic.Pointer[pblock] // element index -> block, never nil
-	staleAborts atomic.Int64
-	evals       atomic.Int64
-	nextID      atomic.Uint64 // block ids; the root has id 0
+    items       []T
+    index       func(T) int
+    hooks       []atomic.Pointer[pblock] // element index -> block, never nil
+    staleAborts atomic.Int64
+    evals       atomic.Int64
+    nextID      atomic.Uint64 // block ids; the root has id 0
 }
 
 // NewParRefinement returns the trivial partition (one block) over elems. The
 // elements must be pairwise distinct; NewParRefinement panics otherwise. If the
 // elements are the integers 0, ..., n-1, NewParRefinementInt is cheaper.
 func NewParRefinement[T comparable](elems []T) *ParRefinement[T] {
-	n := len(elems)
-	m := make(map[T]int, n)
-	p := &ParRefinement[T]{
-		items: append([]T(nil), elems...),
-		hooks: make([]atomic.Pointer[pblock], n),
-	}
-	for i, v := range p.items {
-		m[v] = i
-	}
-	if len(m) != n {
-		panic("partition: NewParRefinement requires pairwise distinct elements")
-	}
-	// m is read-only from now on, so index may be called concurrently.
-	p.index = func(v T) int {
-		if i, ok := m[v]; ok {
-			return i
-		}
-		return -1
-	}
-	p.initRoot()
-	return p
+    n := len(elems)
+    m := make(map[T]int, n)
+    p := &ParRefinement[T]{
+        items: append([]T(nil), elems...),
+        hooks: make([]atomic.Pointer[pblock], n),
+    }
+    for i, v := range p.items {
+        m[v] = i
+    }
+    if len(m) != n {
+        panic("partition: NewParRefinement requires pairwise distinct elements")
+    }
+    // m is read-only from now on, so index may be called concurrently.
+    p.index = func(v T) int {
+        if i, ok := m[v]; ok {
+            return i
+        }
+        return -1
+    }
+    p.initRoot()
+    return p
 }
 
 // NewParRefinementInt returns the trivial partition (one block) over the
@@ -134,43 +134,43 @@ func NewParRefinement[T comparable](elems []T) *ParRefinement[T] {
 // View.Class and Equivalent call), and there is no check for duplicates.
 // Integers outside 0, ..., n-1 are untracked. It panics if n < 0.
 func NewParRefinementInt(n int) *ParRefinement[int] {
-	if n < 0 {
-		panic("partition: NewParRefinementInt requires n >= 0")
-	}
-	p := &ParRefinement[int]{
-		items: make([]int, n),
-		hooks: make([]atomic.Pointer[pblock], n),
-	}
-	for i := range p.items {
-		p.items[i] = i
-	}
-	p.index = func(v int) int {
-		if uint(v) < uint(n) { // one comparison covers v < 0 and v >= n
-			return v
-		}
-		return -1
-	}
-	p.initRoot()
-	return p
+    if n < 0 {
+        panic("partition: NewParRefinementInt requires n >= 0")
+    }
+    p := &ParRefinement[int]{
+        items: make([]int, n),
+        hooks: make([]atomic.Pointer[pblock], n),
+    }
+    for i := range p.items {
+        p.items[i] = i
+    }
+    p.index = func(v int) int {
+        if uint(v) < uint(n) { // one comparison covers v < 0 and v >= n
+            return v
+        }
+        return -1
+    }
+    p.initRoot()
+    return p
 }
 
 // initRoot creates the single block that contains all elements.
 func (p *ParRefinement[T]) initRoot() {
-	n := len(p.items)
-	if n == 0 {
-		return
-	}
-	root := &pblock{members: make([]int, n)}
-	for i := range root.members {
-		root.members[i] = i
-		p.hooks[i].Store(root)
-	}
-	root.size.Store(int32(n))
-	if n > 1 {
-		root.iter.Store(0)
-	} else {
-		root.iter.Store(finalIter)
-	}
+    n := len(p.items)
+    if n == 0 {
+        return
+    }
+    root := &pblock{members: make([]int, n)}
+    for i := range root.members {
+        root.members[i] = i
+        p.hooks[i].Store(root)
+    }
+    root.size.Store(int32(n))
+    if n > 1 {
+        root.iter.Store(0)
+    } else {
+        root.iter.Store(finalIter)
+    }
 }
 
 // Len returns the number of elements.
@@ -193,10 +193,10 @@ func (p *ParRefinement[T]) Evaluations() int64 { return p.evals.Load() }
 // and must not be shared between goroutines. It is reused for the next task of
 // the worker, so the split or key function must not retain it after it returns.
 type View[T comparable] struct {
-	p     *ParRefinement[T]
-	blk   *pblock // the block under evaluation (owned by this task)
-	iter  int32
-	stale bool
+    p     *ParRefinement[T]
+    blk   *pblock // the block under evaluation (owned by this task)
+    iter  int32
+    stale bool
 }
 
 // Iter returns the level of the block currently being refined.
@@ -210,11 +210,11 @@ func (v *View[T]) Rep() T { return v.p.items[v.blk.members[0]] }
 
 // usable reports whether P_k is known for b. Otherwise the view turns stale.
 func (v *View[T]) usable(b *pblock) bool {
-	if b.iter.Load() < v.iter { // too old: b has not completed round k-1 yet
-		v.stale = true
-		return false
-	}
-	return true
+    if b.iter.Load() < v.iter { // too old: b has not completed round k-1 yet
+        v.stale = true
+        return false
+    }
+    return true
 }
 
 // Equivalent reports whether x and y are in the same block of the partition
@@ -223,17 +223,17 @@ func (v *View[T]) usable(b *pblock) bool {
 // and the task is retried later. Untracked elements are never equivalent to
 // anything.
 func (v *View[T]) Equivalent(x, y T) bool {
-	if v.stale {
-		return false
-	}
-	ix, iy := v.p.index(x), v.p.index(y)
-	if ix < 0 || iy < 0 {
-		return false
-	}
-	if ix == iy {
-		return true
-	}
-	return v.same(ix, iy, v.p.hooks[ix].Load(), v.p.hooks[iy].Load())
+    if v.stale {
+        return false
+    }
+    ix, iy := v.p.index(x), v.p.index(y)
+    if ix < 0 || iy < 0 {
+        return false
+    }
+    if ix == iy {
+        return true
+    }
+    return v.same(ix, iy, v.p.hooks[ix].Load(), v.p.hooks[iy].Load())
 }
 
 // same decides Equivalent for the blocks bx and by that were loaded from
@@ -248,14 +248,14 @@ func (v *View[T]) Equivalent(x, y T) bool {
 // can be wrong: x may have been split off bx before y was loaded, and y later
 // was found in bx again.
 func (v *View[T]) same(ix, iy int, bx, by *pblock) bool {
-	if !v.usable(bx) || !v.usable(by) {
-		return false
-	}
-	if v.p.hooks[ix].Load() != bx || v.p.hooks[iy].Load() != by {
-		v.stale = true // torn snapshot: retry the task later
-		return false
-	}
-	return bx == by || bx.ancestor(v.iter) == by.ancestor(v.iter)
+    if !v.usable(bx) || !v.usable(by) {
+        return false
+    }
+    if v.p.hooks[ix].Load() != bx || v.p.hooks[iy].Load() != by {
+        v.stale = true // torn snapshot: retry the task later
+        return false
+    }
+    return bx == by || bx.ancestor(v.iter) == by.ancestor(v.iter)
 }
 
 // ClassID identifies a block of the partition P_k. Two elements have the same
@@ -266,28 +266,28 @@ type ClassID uint64
 // untracked it returns false. If the class is not known yet (x's block has not
 // reached level k) it returns false and marks the task stale.
 func (v *View[T]) Class(x T) (ClassID, bool) {
-	if v.stale {
-		return 0, false
-	}
-	i := v.p.index(x)
-	if i < 0 {
-		return 0, false
-	}
-	return v.classOf(i, v.p.hooks[i].Load())
+    if v.stale {
+        return 0, false
+    }
+    i := v.p.index(x)
+    if i < 0 {
+        return 0, false
+    }
+    return v.classOf(i, v.p.hooks[i].Load())
 }
 
 // classOf is Class for the block b that was loaded from hooks[i]. The re-check
 // is needed even for a single element: if x left b at a level below k since b
 // was loaded, b.ancestor(k) is not x's class in P_k.
 func (v *View[T]) classOf(i int, b *pblock) (ClassID, bool) {
-	if !v.usable(b) {
-		return 0, false
-	}
-	if v.p.hooks[i].Load() != b {
-		v.stale = true
-		return 0, false
-	}
-	return ClassID(b.ancestor(v.iter).id), true
+    if !v.usable(b) {
+        return 0, false
+    }
+    if v.p.hooks[i].Load() != b {
+        v.stale = true
+        return 0, false
+    }
+    return ClassID(b.ancestor(v.iter).id), true
 }
 
 // Key is a comparable signature built from integers, for use as the key type
@@ -297,11 +297,11 @@ type Key string
 // MakeKey builds a Key from parts, e.g., the acceptance flag and the classes of
 // the successors of a state.
 func MakeKey(parts ...uint64) Key {
-	buf := make([]byte, 0, 8*len(parts))
-	for _, x := range parts {
-		buf = binary.LittleEndian.AppendUint64(buf, x)
-	}
-	return Key(buf)
+    buf := make([]byte, 0, 8*len(parts))
+    for _, x := range parts {
+        buf = binary.LittleEndian.AppendUint64(buf, x)
+    }
+    return Key(buf)
 }
 
 // ---------------------------------------------------------------------------
@@ -311,8 +311,8 @@ func MakeKey(parts ...uint64) Key {
 // Task is a queued unit of work: refine one block at the level it had when it
 // was queued. Custom TaskQueue implementations may use Level for ordering.
 type Task struct {
-	level int32
-	blk   *pblock
+    level int32
+    blk   *pblock
 }
 
 // Level returns the refinement level at which the task evaluates its block.
@@ -336,7 +336,7 @@ func NewFIFOQueue() TaskQueue { return queue.NewFIFO[Task]() }
 // level first (FIFO among equal levels). Lagging blocks run first, which
 // minimizes stale aborts.
 func NewHeapQueue() TaskQueue {
-	return queue.NewHeap(func(a, b Task) bool { return a.level < b.level })
+    return queue.NewHeap(func(a, b Task) bool { return a.level < b.level })
 }
 
 // ---------------------------------------------------------------------------
@@ -354,13 +354,13 @@ func NewHeapQueue() TaskQueue {
 // is not split (in contrast to the sequential RefineFunc, which would not
 // terminate). workers <= 0 means GOMAXPROCS; q == nil means a heap queue.
 func RefineFuncAsync[T comparable](head func(T), tail func(T, T), elems []T,
-	split func(*View[T], T) bool, workers int, q TaskQueue) {
-	if len(elems) == 0 {
-		return
-	}
-	p := NewParRefinement(elems)
-	p.RefineFunc(split, workers, q)
-	p.Apply(head, tail)
+    split func(*View[T], T) bool, workers int, q TaskQueue) {
+    if len(elems) == 0 {
+        return
+    }
+    p := NewParRefinement(elems)
+    p.RefineFunc(split, workers, q)
+    p.Apply(head, tail)
 }
 
 // RefineKeyAsync refines the trivial partition over elems by signatures and
@@ -372,13 +372,13 @@ func RefineFuncAsync[T comparable](head func(T), tail func(T, T), elems []T,
 // distinguish elements that really differ. workers <= 0 means GOMAXPROCS;
 // q == nil means a heap queue.
 func RefineKeyAsync[T, K comparable](head func(T), tail func(T, T), elems []T,
-	key func(*View[T], T) K, workers int, q TaskQueue) {
-	if len(elems) == 0 {
-		return
-	}
-	p := NewParRefinement(elems)
-	p.RefineKey(key, workers, q)
-	p.Apply(head, tail)
+    key func(*View[T], T) K, workers int, q TaskQueue) {
+    if len(elems) == 0 {
+        return
+    }
+    p := NewParRefinement(elems)
+    p.RefineKey(key, workers, q)
+    p.Apply(head, tail)
 }
 
 // RefineFuncAsyncInt is RefineFuncAsync for the elements 0, ..., n-1. It avoids
@@ -386,88 +386,88 @@ func RefineKeyAsync[T, K comparable](head func(T), tail func(T, T), elems []T,
 // library to copy) and the map from elements to indices. n == 0 does nothing;
 // it panics if n < 0.
 func RefineFuncAsyncInt(head func(int), tail func(int, int), n int,
-	split func(*View[int], int) bool, workers int, q TaskQueue) {
-	if n == 0 {
-		return
-	}
-	p := NewParRefinementInt(n)
-	p.RefineFunc(split, workers, q)
-	p.Apply(head, tail)
+    split func(*View[int], int) bool, workers int, q TaskQueue) {
+    if n == 0 {
+        return
+    }
+    p := NewParRefinementInt(n)
+    p.RefineFunc(split, workers, q)
+    p.Apply(head, tail)
 }
 
 // RefineKeyAsyncInt is RefineKeyAsync for the elements 0, ..., n-1. See
 // RefineFuncAsyncInt for the differences to the general version.
 func RefineKeyAsyncInt[K comparable](head func(int), tail func(int, int), n int,
-	key func(*View[int], int) K, workers int, q TaskQueue) {
-	if n == 0 {
-		return
-	}
-	p := NewParRefinementInt(n)
-	p.RefineKey(key, workers, q)
-	p.Apply(head, tail)
+    key func(*View[int], int) K, workers int, q TaskQueue) {
+    if n == 0 {
+        return
+    }
+    p := NewParRefinementInt(n)
+    p.RefineKey(key, workers, q)
+    p.Apply(head, tail)
 }
 
 // RefineFunc refines the partition until it is stable, i.e., until every
 // block has been evaluated without a split against the final partition. See
 // RefineFuncAsync for the requirements on split.
 func (p *ParRefinement[T]) RefineFunc(split func(*View[T], T) bool, workers int, q TaskQueue) {
-	p.run(func(v *View[T], b *pblock, gid []int32) int {
-		moved := 0
-		for j, i := range b.members {
-			if split(v, p.items[i]) {
-				gid[j] = 1
-				moved++
-			} else {
-				gid[j] = 0
-			}
-			if v.stale {
-				return 0
-			}
-		}
-		if moved == 0 || moved == len(b.members) {
-			return 1 // no split
-		}
-		return 2 // group 0: kept, group 1: moved
-	}, workers, q)
+    p.run(func(v *View[T], b *pblock, gid []int32) int {
+        moved := 0
+        for j, i := range b.members {
+            if split(v, p.items[i]) {
+                gid[j] = 1
+                moved++
+            } else {
+                gid[j] = 0
+            }
+            if v.stale {
+                return 0
+            }
+        }
+        if moved == 0 || moved == len(b.members) {
+            return 1 // no split
+        }
+        return 2 // group 0: kept, group 1: moved
+    }, workers, q)
 }
 
 // RefineKey refines p until it is stable, splitting blocks by signature. See
 // RefineKeyAsync for the requirements on key. The key type K is inferred from
 // key. (A method with its own type parameter requires Go 1.27.)
 func (p *ParRefinement[T]) RefineKey[K comparable](key func(*View[T], T) K, workers int, q TaskQueue) {
-	// The maps that group the members of a block by key are reused between
-	// tasks (and between workers) through a pool.
-	mapPool := sync.Pool{New: func() any { return make(map[K]int) }}
-	p.run(func(v *View[T], b *pblock, gid []int32) int {
-		groupOf := mapPool.Get().(map[K]int)
-		ng := 0
-		for j, i := range b.members {
-			k := key(v, p.items[i])
-			if v.stale {
-				ng = 0
-				break
-			}
-			g, ok := groupOf[k]
-			if !ok {
-				g = len(groupOf)
-				groupOf[k] = g
-			}
-			gid[j] = int32(g)
-		}
-		if !v.stale {
-			ng = len(groupOf)
-		}
-		if len(groupOf) <= maxPooledMap { // do not keep huge maps alive in the pool
-			clear(groupOf)
-			mapPool.Put(groupOf)
-		}
-		// Group 0 is the group of the block's first member (the
-		// representative); it keeps the identity of the block.
-		if ng < 2 && ng != 0 {
-			return 1 // no split
-		}
-		return ng
-	}, workers, q)
+    // The maps that group the members of a block by key are reused between
+    // tasks (and between workers) through a pool.
+    mapPool := sync.Pool{New: func() any { return make(map[K]int) }}
+    p.run(func(v *View[T], b *pblock, gid []int32) int {
+        groupOf := mapPool.Get().(map[K]int)
+        ng := 0
+        for j, i := range b.members {
+            k := key(v, p.items[i])
+            if v.stale {
+                ng = 0
+                break
+            }
+            g, ok := groupOf[k]
+            if !ok {
+                g = len(groupOf)
+                groupOf[k] = g
+            }
+            gid[j] = int32(g)
+        }
+        if !v.stale {
+            ng = len(groupOf)
+        }
+        if len(groupOf) <= maxPooledMap { // do not keep huge maps alive in the pool
+            clear(groupOf)
+            mapPool.Put(groupOf)
+        }
+        // Group 0 is the group of the block's first member (the
+        // representative); it keeps the identity of the block.
+        if ng < 2 && ng != 0 {
+            return 1 // no split
+        }
+        return ng
+    }, workers, q)
 }
 
 // run is the scheduler shared by RefineFunc and RefineKey. eval evaluates all
@@ -479,129 +479,129 @@ func (p *ParRefinement[T]) RefineKey[K comparable](key func(*View[T], T) K, work
 // Every worker owns a scratch (taken from a pool) for the buffers that a task
 // needs temporarily, and one View that is reused for all its tasks.
 func (p *ParRefinement[T]) run(eval func(v *View[T], b *pblock, gid []int32) int, workers int, q TaskQueue) {
-	if len(p.items) == 0 {
-		return
-	}
-	if workers <= 0 {
-		workers = runtime.GOMAXPROCS(0)
-	}
-	if q == nil {
-		q = NewHeapQueue()
-	}
+    if len(p.items) == 0 {
+        return
+    }
+    if workers <= 0 {
+        workers = runtime.GOMAXPROCS(0)
+    }
+    if q == nil {
+        q = NewHeapQueue()
+    }
 
-	var (
-		mu       sync.Mutex // guards the scheduler state below, including q
-		cond     = sync.NewCond(&mu)
-		waiting  []*pblock // tasks that hit a stale block
-		parked   []*pblock // blocks found stable at level >= maxSplit+1
-		running  int
-		maxSplit int32 = -1 // highest level at which some block was split
-		finished bool
-	)
+    var (
+        mu       sync.Mutex // guards the scheduler state below, including q
+        cond     = sync.NewCond(&mu)
+        waiting  []*pblock // tasks that hit a stale block
+        parked   []*pblock // blocks found stable at level >= maxSplit+1
+        running  int
+        maxSplit int32 = -1 // highest level at which some block was split
+        finished bool
+    )
 
-	// push queues b at its current level. The caller holds mu and b has no
-	// owner, so b.iter cannot change while it is queued.
-	push := func(b *pblock) { q.Push(Task{level: b.iter.Load(), blk: b}) }
-	pushAll := func(bs []*pblock) {
-		for _, b := range bs {
-			push(b)
-		}
-	}
+    // push queues b at its current level. The caller holds mu and b has no
+    // owner, so b.iter cannot change while it is queued.
+    push := func(b *pblock) { q.Push(Task{level: b.iter.Load(), blk: b}) }
+    pushAll := func(bs []*pblock) {
+        for _, b := range bs {
+            push(b)
+        }
+    }
 
-	if root := p.hooks[0].Load(); root.size.Load() > 1 {
-		push(root)
-	}
+    if root := p.hooks[0].Load(); root.size.Load() > 1 {
+        push(root)
+    }
 
-	var wg sync.WaitGroup
-	wg.Add(workers)
-	for w := 0; w < workers; w++ {
-		go func() {
-			defer wg.Done()
-			sc := getScratch()
-			defer putScratch(sc)
-			v := &View[T]{p: p} // reused for all tasks of this worker
-			for {
-				// 1. Get a task, or detect global termination.
-				mu.Lock()
-				for q.Len() == 0 && !finished {
-					if running == 0 {
-						if len(waiting) > 0 {
-							// Nothing runs: the lowest waiting task cannot be
-							// stale any more, so retry all of them.
-							pushAll(waiting)
-							waiting = waiting[:0] // keep the backing array
-							break
-						}
-						finished = true
-						cond.Broadcast()
-						break
-					}
-					cond.Wait()
-				}
-				if finished {
-					mu.Unlock()
-					return
-				}
-				t, _ := q.Pop()
-				b := t.blk
-				running++
-				mu.Unlock()
+    var wg sync.WaitGroup
+    wg.Add(workers)
+    for w := 0; w < workers; w++ {
+        go func() {
+            defer wg.Done()
+            sc := getScratch()
+            defer putScratch(sc)
+            v := &View[T]{p: p} // reused for all tasks of this worker
+            for {
+                // 1. Get a task, or detect global termination.
+                mu.Lock()
+                for q.Len() == 0 && !finished {
+                    if running == 0 {
+                        if len(waiting) > 0 {
+                            // Nothing runs: the lowest waiting task cannot be
+                            // stale any more, so retry all of them.
+                            pushAll(waiting)
+                            waiting = waiting[:0] // keep the backing array
+                            break
+                        }
+                        finished = true
+                        cond.Broadcast()
+                        break
+                    }
+                    cond.Wait()
+                }
+                if finished {
+                    mu.Unlock()
+                    return
+                }
+                t, _ := q.Pop()
+                b := t.blk
+                running++
+                mu.Unlock()
 
-				// 2. Evaluate without holding any lock. b is exclusively ours;
-				// other blocks are only read via atomics.
-				p.evals.Add(1)
-				k := t.level
-				v.blk, v.iter, v.stale = b, k, false
-				gid := sc.gidFor(len(b.members))
-				ngroups := eval(v, b, gid)
+                // 2. Evaluate without holding any lock. b is exclusively ours;
+                // other blocks are only read via atomics.
+                p.evals.Add(1)
+                k := t.level
+                v.blk, v.iter, v.stale = b, k, false
+                gid := sc.gidFor(len(b.members))
+                ngroups := eval(v, b, gid)
 
-				// 3. Publish the structural result (lock-free: b is ours).
-				var created []*pblock
-				if v.stale {
-					p.staleAborts.Add(1)
-				} else if ngroups > 1 {
-					groups := sc.partition(b.members, gid, ngroups)
-					created = p.splitBlockN(b, k, groups, sc)
-				} else {
-					// Unchanged: b is its own block in P_{k+1}.
-					b.iter.Store(nextIter(k, len(b.members)))
-				}
+                // 3. Publish the structural result (lock-free: b is ours).
+                var created []*pblock
+                if v.stale {
+                    p.staleAborts.Add(1)
+                } else if ngroups > 1 {
+                    groups := sc.partition(b.members, gid, ngroups)
+                    created = p.splitBlockN(b, k, groups, sc)
+                } else {
+                    // Unchanged: b is its own block in P_{k+1}.
+                    b.iter.Store(nextIter(k, len(b.members)))
+                }
 
-				// 4. Update the scheduler state.
-				mu.Lock()
-				running--
-				switch {
-				case v.stale:
-					waiting = append(waiting, b)
-				case created != nil:
-					if k > maxSplit {
-						maxSplit = k
-						pushAll(parked)     // their evidence is outdated
-						parked = parked[:0] // keep the backing array
-					}
-					if b.size.Load() > 1 {
-						push(b)
-					}
-					for _, nb := range created {
-						if nb.size.Load() > 1 {
-							push(nb)
-						}
-					}
-				case k >= maxSplit+1:
-					parked = append(parked, b) // stable w.r.t. current partition
-				default:
-					push(b) // not yet at level maxSplit+1
-				}
-				if !v.stale { // some block advanced: stale tasks may run now
-					pushAll(waiting)
-					waiting = waiting[:0] // keep the backing array
-				}
-				cond.Broadcast()
-				mu.Unlock()
-			}
-		}()
-	}
-	wg.Wait()
+                // 4. Update the scheduler state.
+                mu.Lock()
+                running--
+                switch {
+                case v.stale:
+                    waiting = append(waiting, b)
+                case created != nil:
+                    if k > maxSplit {
+                        maxSplit = k
+                        pushAll(parked)     // their evidence is outdated
+                        parked = parked[:0] // keep the backing array
+                    }
+                    if b.size.Load() > 1 {
+                        push(b)
+                    }
+                    for _, nb := range created {
+                        if nb.size.Load() > 1 {
+                            push(nb)
+                        }
+                    }
+                case k >= maxSplit+1:
+                    parked = append(parked, b) // stable w.r.t. current partition
+                default:
+                    push(b) // not yet at level maxSplit+1
+                }
+                if !v.stale { // some block advanced: stale tasks may run now
+                    pushAll(waiting)
+                    waiting = waiting[:0] // keep the backing array
+                }
+                cond.Broadcast()
+                mu.Unlock()
+            }
+        }()
+    }
+    wg.Wait()
 }
 
 // splitBlockN splits b at level k into the given groups: groups[0] stays in b,
@@ -616,30 +616,30 @@ func (p *ParRefinement[T]) run(eval func(v *View[T], b *pblock, gid []int32) int
 // a block pointer would defeat the re-check of the hooks (ABA). Their
 // allocation is amortized with slabs instead.
 func (p *ParRefinement[T]) splitBlockN(b *pblock, k int32, groups [][]int, sc *scratch) []*pblock {
-	created := sc.created[:0]
-	for _, g := range groups[1:] {
-		nb := sc.newBlock()
-		nb.members = g
-		nb.born = k + 1
-		nb.parent = b
-		nb.id = p.nextID.Add(1)
-		nb.size.Store(int32(len(g)))
-		nb.iter.Store(nextIter(k, len(g)))
-		for _, i := range g {
-			p.hooks[i].Store(nb)
-		}
-		created = append(created, nb)
-	}
-	sc.created = created
-	b.members = groups[0]
-	b.size.Store(int32(len(groups[0])))
-	b.iter.Store(nextIter(k, len(groups[0])))
-	return created
+    created := sc.created[:0]
+    for _, g := range groups[1:] {
+        nb := sc.newBlock()
+        nb.members = g
+        nb.born = k + 1
+        nb.parent = b
+        nb.id = p.nextID.Add(1)
+        nb.size.Store(int32(len(g)))
+        nb.iter.Store(nextIter(k, len(g)))
+        for _, i := range g {
+            p.hooks[i].Store(nb)
+        }
+        created = append(created, nb)
+    }
+    sc.created = created
+    b.members = groups[0]
+    b.size.Store(int32(len(groups[0])))
+    b.iter.Store(nextIter(k, len(groups[0])))
+    return created
 }
 
 // splitBlock is the two-way special case of splitBlockN (used by tests).
 func (p *ParRefinement[T]) splitBlock(b *pblock, k int32, moved, kept []int) *pblock {
-	return p.splitBlockN(b, k, [][]int{kept, moved}, new(scratch))[0]
+    return p.splitBlockN(b, k, [][]int{kept, moved}, new(scratch))[0]
 }
 
 // ---------------------------------------------------------------------------
@@ -647,21 +647,21 @@ func (p *ParRefinement[T]) splitBlock(b *pblock, k int32, moved, kept []int) *pb
 // ---------------------------------------------------------------------------
 
 const (
-	slabSize     = 64      // blocks allocated at once
-	maxPooledMap = 1 << 12 // larger group maps are not kept in the pool
-	maxKeepInts  = 1 << 20 // larger scratch buffers are not kept in the pool
+    slabSize     = 64      // blocks allocated at once
+    maxPooledMap = 1 << 12 // larger group maps are not kept in the pool
+    maxKeepInts  = 1 << 20 // larger scratch buffers are not kept in the pool
 )
 
 // scratch holds the buffers that a worker needs for one task at a time. It is
 // not specific to an element type, so scratch values are pooled across
 // refinements.
 type scratch struct {
-	gid     []int32   // group of each member of the block under evaluation
-	counts  []int     // per group: size, then write cursor
-	buf     []int     // reordering buffer
-	groups  [][]int   // the groups of a split: sub-slices of the block's members
-	created []*pblock // the new blocks of a split
-	slab    []pblock  // blocks that are not handed out yet
+    gid     []int32   // group of each member of the block under evaluation
+    counts  []int     // per group: size, then write cursor
+    buf     []int     // reordering buffer
+    groups  [][]int   // the groups of a split: sub-slices of the block's members
+    created []*pblock // the new blocks of a split
+    slab    []pblock  // blocks that are not handed out yet
 }
 
 var scratchPool = sync.Pool{New: func() any { return new(scratch) }}
@@ -672,31 +672,31 @@ func getScratch() *scratch { return scratchPool.Get().(*scratch) }
 // keep a finished partition alive (blocks, member arrays) and does not keep
 // buffers that are large.
 func putScratch(sc *scratch) {
-	sc.slab = nil // the rest of the slab belongs to the finished partition
-	clear(sc.created[:cap(sc.created)])
-	clear(sc.groups[:cap(sc.groups)])
-	if cap(sc.buf) > maxKeepInts || cap(sc.gid) > maxKeepInts {
-		return
-	}
-	scratchPool.Put(sc)
+    sc.slab = nil // the rest of the slab belongs to the finished partition
+    clear(sc.created[:cap(sc.created)])
+    clear(sc.groups[:cap(sc.groups)])
+    if cap(sc.buf) > maxKeepInts || cap(sc.gid) > maxKeepInts {
+        return
+    }
+    scratchPool.Put(sc)
 }
 
 // gidFor returns a slice of m group ids.
 func (sc *scratch) gidFor(m int) []int32 {
-	if cap(sc.gid) < m {
-		sc.gid = make([]int32, m)
-	}
-	return sc.gid[:m]
+    if cap(sc.gid) < m {
+        sc.gid = make([]int32, m)
+    }
+    return sc.gid[:m]
 }
 
 // newBlock returns a zero block from the worker's slab.
 func (sc *scratch) newBlock() *pblock {
-	if len(sc.slab) == 0 {
-		sc.slab = make([]pblock, slabSize)
-	}
-	b := &sc.slab[0]
-	sc.slab = sc.slab[1:]
-	return b
+    if len(sc.slab) == 0 {
+        sc.slab = make([]pblock, slabSize)
+    }
+    b := &sc.slab[0]
+    sc.slab = sc.slab[1:]
+    return b
 }
 
 // partition reorders members in place so that the members of group 0 come
@@ -706,38 +706,38 @@ func (sc *scratch) newBlock() *pblock {
 // groups share the backing array of members, and their capacity is limited so
 // that no append can reach into a neighbor.
 func (sc *scratch) partition(members []int, gid []int32, ng int) [][]int {
-	if cap(sc.counts) < 2*ng {
-		sc.counts = make([]int, 2*ng)
-	}
-	sizes, pos := sc.counts[:ng], sc.counts[ng:2*ng]
-	clear(sizes)
-	for _, g := range gid {
-		sizes[g]++
-	}
-	off := 0
-	for g, n := range sizes {
-		pos[g] = off
-		off += n
-	}
-	if cap(sc.buf) < len(members) {
-		sc.buf = make([]int, len(members))
-	}
-	buf := sc.buf[:len(members)]
-	for j, m := range members {
-		g := gid[j]
-		buf[pos[g]] = m
-		pos[g]++
-	}
-	copy(members, buf)
+    if cap(sc.counts) < 2*ng {
+        sc.counts = make([]int, 2*ng)
+    }
+    sizes, pos := sc.counts[:ng], sc.counts[ng:2*ng]
+    clear(sizes)
+    for _, g := range gid {
+        sizes[g]++
+    }
+    off := 0
+    for g, n := range sizes {
+        pos[g] = off
+        off += n
+    }
+    if cap(sc.buf) < len(members) {
+        sc.buf = make([]int, len(members))
+    }
+    buf := sc.buf[:len(members)]
+    for j, m := range members {
+        g := gid[j]
+        buf[pos[g]] = m
+        pos[g]++
+    }
+    copy(members, buf)
 
-	groups := sc.groups[:0]
-	off = 0
-	for _, n := range sizes {
-		groups = append(groups, members[off:off+n:off+n])
-		off += n
-	}
-	sc.groups = groups
-	return groups
+    groups := sc.groups[:0]
+    off = 0
+    for _, n := range sizes {
+        groups = append(groups, members[off:off+n:off+n])
+        off += n
+    }
+    sc.groups = groups
+    return groups
 }
 
 // ---------------------------------------------------------------------------
@@ -753,62 +753,62 @@ func (p *ParRefinement[T]) blockIDs() int { return int(p.nextID.Load()) + 1 }
 // tail(first, other) for the remaining elements. It only reads the partition,
 // so it may be called concurrently with other queries.
 func (p *ParRefinement[T]) Apply(head func(T), tail func(T, T)) {
-	first := make([]int, p.blockIDs()) // block id -> index of its first element
-	for i := range first {
-		first[i] = -1
-	}
-	for i, x := range p.items {
-		b := p.hooks[i].Load()
-		if f := first[b.id]; f < 0 {
-			first[b.id] = i
-			if head != nil {
-				head(x)
-			}
-		} else if tail != nil {
-			tail(p.items[f], x)
-		}
-	}
+    first := make([]int, p.blockIDs()) // block id -> index of its first element
+    for i := range first {
+        first[i] = -1
+    }
+    for i, x := range p.items {
+        b := p.hooks[i].Load()
+        if f := first[b.id]; f < 0 {
+            first[b.id] = i
+            if head != nil {
+                head(x)
+            }
+        } else if tail != nil {
+            tail(p.items[f], x)
+        }
+    }
 }
 
 // Equivalent reports whether x and y are in the same block.
 func (p *ParRefinement[T]) Equivalent(x, y T) bool {
-	ix, iy := p.index(x), p.index(y)
-	if ix < 0 || iy < 0 {
-		return false
-	}
-	return p.hooks[ix].Load() == p.hooks[iy].Load()
+    ix, iy := p.index(x), p.index(y)
+    if ix < 0 || iy < 0 {
+        return false
+    }
+    return p.hooks[ix].Load() == p.hooks[iy].Load()
 }
 
 // Count returns the number of blocks.
 func (p *ParRefinement[T]) Count() int {
-	seen := make([]bool, p.blockIDs())
-	c := 0
-	for i := range p.items {
-		if id := p.hooks[i].Load().id; !seen[id] {
-			seen[id] = true
-			c++
-		}
-	}
-	return c
+    seen := make([]bool, p.blockIDs())
+    c := 0
+    for i := range p.items {
+        if id := p.hooks[i].Load().id; !seen[id] {
+            seen[id] = true
+            c++
+        }
+    }
+    return c
 }
 
 // Blocks returns the blocks as slices of elements (in order of first
 // appearance of their elements in the input).
 func (p *ParRefinement[T]) Blocks() [][]T {
-	idx := make([]int, p.blockIDs()) // block id -> position in out
-	for i := range idx {
-		idx[i] = -1
-	}
-	var out [][]T
-	for i, x := range p.items {
-		b := p.hooks[i].Load()
-		j := idx[b.id]
-		if j < 0 {
-			j = len(out)
-			idx[b.id] = j
-			out = append(out, make([]T, 0, b.size.Load()))
-		}
-		out[j] = append(out[j], x)
-	}
-	return out
+    idx := make([]int, p.blockIDs()) // block id -> position in out
+    for i := range idx {
+        idx[i] = -1
+    }
+    var out [][]T
+    for i, x := range p.items {
+        b := p.hooks[i].Load()
+        j := idx[b.id]
+        if j < 0 {
+            j = len(out)
+            idx[b.id] = j
+            out = append(out, make([]T, 0, b.size.Load()))
+        }
+        out[j] = append(out[j], x)
+    }
+    return out
 }

@@ -98,7 +98,7 @@ type block[T comparable] struct {
 
 // NewRefinement returns a partition with a single block containing all elems.
 // The elements must be pairwise distinct; NewRefinement panics otherwise.
-func NewRefinement[T comparable](elems ...T) *Refinement[T] {
+func NewRefinement[T comparable](elems []T) *Refinement[T] {
     n := len(elems)
     p := &Refinement[T]{}
     if n == 0 {
@@ -449,7 +449,7 @@ func (p *Refinement[T]) RefineKeyPar[K comparable](key func(elem T) K, workers i
 // and tail(first, other) for the remaining elements of the block.
 func Refine[T comparable](head func(T), tail func(T, T), elems []T, splits ...[]T) {
     if len(elems) > 0 {
-        p := NewRefinement(elems...)
+        p := NewRefinement(elems)
         for _, s := range splits {
             p.Refine(s)
         }
@@ -465,7 +465,7 @@ func Refine[T comparable](head func(T), tail func(T, T), elems []T, splits ...[]
 // package comment). pred must eventually become false/uniform for all blocks.
 func RefinePred[T comparable](head func(T), tail func(T, T), elems []T, pred func(p *Refinement[T], elem, rep T) bool) {
     if len(elems) > 0 {
-        p := NewRefinement(elems...)
+        p := NewRefinement(elems)
         for p.RefinePred(func(elem, rep T) bool { return pred(p, elem, rep) }) { }
         p.Apply(head, tail)
     }
@@ -475,7 +475,7 @@ func RefinePred[T comparable](head func(T), tail func(T, T), elems []T, pred fun
 // pred must be safe for concurrent use and may only read the partition.
 func RefinePredPar[T comparable](head func(T), tail func(T, T), elems []T, pred func(p *Refinement[T], elem, rep T) bool, workers int) {
     if len(elems) > 0 {
-        p := NewRefinement(elems...)
+        p := NewRefinement(elems)
         for p.RefinePredPar(func(elem, rep T) bool { return pred(p, elem, rep) }, workers) { }
         p.Apply(head, tail)
     }
@@ -484,7 +484,7 @@ func RefinePredPar[T comparable](head func(T), tail func(T, T), elems []T, pred 
 // RefineMulti is like RefinePred, but with RefineMulti steps.
 func RefineMulti[T comparable](head func(T), tail func(T, T), elems []T, classify func(p *Refinement[T], elem, rep T) int) {
     if len(elems) > 0 {
-        p := NewRefinement(elems...)
+        p := NewRefinement(elems)
         for p.RefineMulti(func(elem, rep T) int { return classify(p, elem, rep) }) { }
         p.Apply(head, tail)
     }
@@ -494,7 +494,7 @@ func RefineMulti[T comparable](head func(T), tail func(T, T), elems []T, classif
 // goroutines.
 func RefineMultiPar[T comparable](head func(T), tail func(T, T), elems []T, classify func(p *Refinement[T], elem, rep T) int, workers int) {
     if len(elems) > 0 {
-        p := NewRefinement(elems...)
+        p := NewRefinement(elems)
         for p.RefineMultiPar(func(elem, rep T) int { return classify(p, elem, rep) }, workers) { }
         p.Apply(head, tail)
     }
@@ -503,7 +503,7 @@ func RefineMultiPar[T comparable](head func(T), tail func(T, T), elems []T, clas
 // RefineKey is like RefinePred, but with RefineKey steps (Moore's algorithm).
 func RefineKey[T, K comparable](head func(T), tail func(T, T), elems []T, key func(p *Refinement[T], elem T) K) {
     if len(elems) > 0 {
-        p := NewRefinement(elems...)
+        p := NewRefinement(elems)
         for p.RefineKey(func(elem T) K { return key(p, elem) }) { }
         p.Apply(head, tail)
     }
@@ -512,7 +512,7 @@ func RefineKey[T, K comparable](head func(T), tail func(T, T), elems []T, key fu
 // RefineKeyPar is RefineKey with key evaluated by up to workers goroutines.
 func RefineKeyPar[T, K comparable](head func(T), tail func(T, T), elems []T, key func(p *Refinement[T], elem T) K, workers int) {
     if len(elems) > 0 {
-        p := NewRefinement(elems...)
+        p := NewRefinement(elems)
         for p.RefineKeyPar(func(elem T) K { return key(p, elem) }, workers) { }
         p.Apply(head, tail)
     }

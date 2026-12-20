@@ -138,7 +138,7 @@ func TestSeqRandomOperationsAgainstModel(t *testing.T) {
             p = partition.NewRefinementInt(n)
         } else {
             elems = rng.Perm(n) // positions differ from values
-            p = partition.NewRefinement(elems...)
+            p = partition.NewRefinement(elems)
         }
         pos := map[int]int{}
         for i, e := range elems {
@@ -340,7 +340,7 @@ func TestSeqDuplicatesInSplitter(t *testing.T) {
 // also after the element that was the representative has been split off (the
 // previous implementation kept comparing with the element that had left).
 func TestSeqRepresentativeIsAlwaysAMember(t *testing.T) {
-    p := partition.NewRefinement(5, 3, 9, 1, 7)
+    p := partition.NewRefinement([]int{5, 3, 9, 1, 7})
     reps := map[int]bool{}
     p.RefinePred(func(e, r int) bool { reps[r] = true; return false })
     if !reflect.DeepEqual(reps, map[int]bool{5: true}) {
@@ -427,7 +427,7 @@ func TestSeqDFAMinimization(t *testing.T) {
                 if dense {
                     return partition.NewRefinementInt(n)
                 }
-                return partition.NewRefinement(ints(n)...)
+                return partition.NewRefinement(ints(n))
             }
             result := func(p *partition.Refinement[int]) []int { return normalize(n, collectBlocks(p.Apply)) }
 
@@ -584,7 +584,7 @@ func TestSeqClass(t *testing.T) {
 }
 
 func TestSeqQueries(t *testing.T) {
-    p := partition.NewRefinement("a", "b", "c", "d", "e")
+    p := partition.NewRefinement([]string{"a", "b", "c", "d", "e"})
     p.Refine([]string{"b", "d", "x"})
     if p.Len() != 5 || p.Count() != 2 || p.Size("a") != 3 || p.Size("b") != 2 || p.Size("x") != 0 {
         t.Fatalf("Len=%d Count=%d Size(a)=%d Size(b)=%d Size(x)=%d", p.Len(), p.Count(), p.Size("a"), p.Size("b"), p.Size("x"))
@@ -629,7 +629,7 @@ func TestSeqQueries(t *testing.T) {
 }
 
 func TestSeqEdgeCases(t *testing.T) {
-    for _, p := range []*partition.Refinement[int]{partition.NewRefinement[int](), partition.NewRefinementInt(0), partition.NewRefinementInt(-3)} {
+    for _, p := range []*partition.Refinement[int]{partition.NewRefinement[int](nil), partition.NewRefinementInt(0), partition.NewRefinementInt(-3)} {
         if p.Len() != 0 || p.Count() != 0 || p.Refine([]int{1}) || p.RefinePred(func(int, int) bool { return true }) ||
             p.RefineMulti(func(int, int) int { return 1 }) || p.RefineKey(func(int) int { return 1 }) ||
             p.Equivalent(0, 0) || p.Size(0) != 0 || p.Class(0) != -1 {
@@ -647,7 +647,7 @@ func TestSeqEdgeCases(t *testing.T) {
             t.Fatal("expected panic for duplicate elements")
         }
     }()
-    partition.NewRefinement(1, 2, 2)
+    partition.NewRefinement([]int{1, 2, 2})
 }
 
 func TestSeqUntrackedElements(t *testing.T) {

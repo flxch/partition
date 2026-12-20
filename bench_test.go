@@ -235,7 +235,7 @@ func BenchmarkUnionFindGenericStrings(b *testing.B) {
     b.ResetTimer()
 
     for i := 0; i < b.N; i++ {
-        uf := NewUnionFind(items...)
+        uf := NewUnionFind(items)
         for j := 0; j < n-1; j += 2 {
             uf.Union(items[j], items[j+1])
         }
