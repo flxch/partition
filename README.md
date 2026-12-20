@@ -51,7 +51,7 @@ import (
 )
 
 func main() {
-	// Create a partition over int with a single block containing the elements 0, ..., 5.
+    // Create a partition over int with a single block containing the elements 0, ..., 5.
     p := partition.NewRefinementInt(6)
 
     // Refine splits every block by a set of elements. A block that is contained in
@@ -83,7 +83,7 @@ func main() {
     }
     // Output:
     // [0 3 4 5]
-	// [1 2]
+    // [1 2]
 }
 ```
 
