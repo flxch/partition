@@ -4,11 +4,11 @@ import (
     "math/rand"
     "reflect"
     "testing"
+
     "github.com/flxch/partition"
 )
 
-
-// Tests of the sequential Refinement. They use the helpers of parrefine_test.go
+// Tests of the sequential Refinement. They use the helpers of par_refine_test.go
 // (dfa, randomDFA, mooreReference, normalize, collectBlocks, ints).
 
 // ---------------------------------------------------------------------------
@@ -661,53 +661,3 @@ func TestSeqUntrackedElements(t *testing.T) {
 // ---------------------------------------------------------------------------
 // Benchmarks
 // ---------------------------------------------------------------------------
-
-// RefineKey needs few steps (Moore); RefinePred splits one group per block and
-// step and may need many more steps, each of which costs O(n). The sizes differ
-// so that both finish quickly; compare the numbers per step, not per run.
-func BenchmarkSeqMinimize(b *testing.B) {
-    rng := rand.New(rand.NewSource(1))
-    big := randomDFA(rng, 100000, 2, 0.5)
-    small := randomDFA(rng, 3000, 2, 0.5)
-    b.Run("RefineKey/n=100000", func(b *testing.B) {
-        d, n := big, 100000
-        b.ReportAllocs()
-        for i := 0; i < b.N; i++ {
-            p := partition.NewRefinementInt(n)
-            key := func(s int) [3]int {
-                return [3]int{b2i(d.acc[s]), p.Class(d.delta[s][0]), p.Class(d.delta[s][1])}
-            }
-            steps := 0
-            for p.RefineKey(key) {
-                steps++
-            }
-            b.ReportMetric(float64(steps), "steps")
-        }
-    })
-    for _, c := range []string{"RefineKey", "RefinePred"} {
-        b.Run(c+"/n=3000", func(b *testing.B) {
-            d, n := small, 3000
-            b.ReportAllocs()
-            for i := 0; i < b.N; i++ {
-                p := partition.NewRefinementInt(n)
-                steps := 0
-                if c == "RefineKey" {
-                    key := func(s int) [3]int {
-                        return [3]int{b2i(d.acc[s]), p.Class(d.delta[s][0]), p.Class(d.delta[s][1])}
-                    }
-                    for p.RefineKey(key) {
-                        steps++
-                    }
-                } else {
-                    pred := func(s, r int) bool {
-                        return d.acc[s] != d.acc[r] || !p.Equivalent(d.delta[s][0], d.delta[r][0]) || !p.Equivalent(d.delta[s][1], d.delta[r][1])
-                    }
-                    for p.RefinePred(pred) {
-                        steps++
-                    }
-                }
-                b.ReportMetric(float64(steps), "steps")
-            }
-        })
-    }
-}
