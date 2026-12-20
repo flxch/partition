@@ -1,9 +1,10 @@
 package partition_test
 
 import (
-    "github.com/flxch/partition"
     "testing"
+    "github.com/flxch/partition"
 )
+
 
 func TestUnionFindInt(t *testing.T) {
     n := 10
