@@ -46,42 +46,44 @@ package main
 
 import (
     "fmt"
-    "maps"
     "slices"
     "github.com/flxch/partition"
 )
 
 func main() {
-    elems := []string{"banana", "apple", "tomato", "broccoli", "cucumber", "kiwi", "potato", "cherry", "orange", "icecream"}
-    likedByMinions := []string{"banana", "apple", "papaya", "icecream"}
-    isFruit := []string{"apple", "banana", "kiwi", "cherry", "orange"}
+	// Create a partition over int with a single block containing the elements 0, ..., 5.
+    p := partition.NewRefinementInt(6)
 
-    // Refine set of elements, starting from the trivial partition consisting of
-    // a single block.  Write the blocks of the resulting partition blocks to
-    // the slice map at the end.
-    blocks := make(map[string][]string, len(elems))
-    partition.RefineFunc(func(a string) { blocks[a] = []string{a}}, func(a, b string) { blocks[a] = append(blocks[a], b) },
-        elems,
-        func(i int, s string) bool { return i == 1 && slices.Contains(likedByMinions, s) || i == 2 && slices.Contains(isFruit, s) })
-    // Note that there is no guarantee how the elements in a slice are ordered
-    // and at under which key a block appears in the map.
+    // Refine splits every block by a set of elements. A block that is contained in
+    // the set completely is not split, and elements that are listed twice or are not
+    // tracked are harmless.
+    fmt.Println(p.Refine([]int{1, 2, 1, 99})) // splits {1,2} off
+    fmt.Println(p.Refine([]int{1, 2}))        // {1,2} is a block: nothing to separate
+    fmt.Println(p.Refine([]int{0, 1, 2, 3, 4, 5}))
 
-    // Make the smallest element of a block the key of the block.
-    for k, b := range blocks {
-        delete(blocks, k)
-        slices.Sort(b)
-        blocks[b[0]] = b
+    // Write the blocks of the resulting partition blocks to the slice blocks.
+    blocks := make([][]int, p.Count())
+    p.Apply(func(a int) { blocks[a] = []int{a} }, func(a, b int) { blocks[a] = append(blocks[a], b) })
+    // Note that there is no guarantee how the elements in a block are ordered
+    // and at what index a block appears in the slice blocks.
+
+    // Make the smallest element of a block the index of the block.
+    for i, b := range blocks {
+        if len(b) > 0 {
+            blocks[i] = nil
+            blocks[slices.Min(b)] = b
+        }
     }
-    // Print blocks sorted in the order of the blocks' smallest element.
-    for _, v := range slices.Sorted(maps.Keys(blocks)) {
-        fmt.Println(blocks[v])
+    // Print blocks sorted in the order of their smallest element.
+    for _, b := range blocks {
+        if len(b) > 0 {
+            slices.Sort(b)
+            fmt.Println(b)
+        }
     }
-
     // Output:
-    // [apple banana]
-    // [broccoli cucumber potato tomato]
-    // [cherry kiwi orange]
-    // [icecream]
+    // [0 3 4 5]
+	// [1 2]
 }
 ```
 
@@ -122,7 +124,6 @@ func main() {
     for _, b := range blocks {
         fmt.Println(b)
     }
-
     // Output:
     // Number of blocks: 2
     // Size of the block that contains apple: 4

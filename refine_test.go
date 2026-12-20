@@ -8,7 +8,7 @@ import (
 )
 
 
-// Tests of the sequential Refinement. They use the helpers of par_refine_test.go
+// Tests of the sequential Refinement. They use the helpers of parrefine_test.go
 // (dfa, randomDFA, mooreReference, normalize, collectBlocks, ints).
 
 // ---------------------------------------------------------------------------
