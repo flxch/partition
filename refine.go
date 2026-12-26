@@ -6,479 +6,377 @@ import (
 	"sync/atomic"
 )
 
-// Sequential partition refinement.
-//
-// A Refinement is a partition of a fixed set of elements. It starts with one
-// block that contains all elements and is refined step by step. Every step
-// groups the elements of each block by a key, and a block is split into one
-// block per distinct key. A block whose elements all have the same key is not
-// split. Blocks are never merged.
-//
-// The ways to compute the key are:
-//
-//   - Refine: the key is "is the element in the splitter s?".
-//   - RefinePred: the key is the boolean f(elem, rep).
-//   - RefineMulti: the key is the integer f(elem, rep).
-//   - RefineKey: the key is key(elem), of any comparable type.
-//
-// where rep is the representative of the element's block: the member of the
-// block that comes first in the order in which the elements were given to
-// NewRefinement. The representative is chosen anew for every step, so it is
-// always a member of the block, no matter how the block came into being.
-//
-// Snapshot semantics. All keys of a step are computed first, against the
-// partition as it was when the step began; only then is the partition
-// modified. While the callbacks of a step run, the partition therefore does
-// not change, and queries such as Equivalent, Class and Size see the partition
-// at the beginning of the step for every element of the block. This is what
-// makes it possible to compare an element with the representative of its block
-// in terms of the partition itself, e.g., to minimize a DFA: two states are
-// separated if they have different acceptance or if their successors under
-// some letter are not Equivalent. (If the partition changed while the elements
-// of one block were evaluated, elements of one block would be judged against
-// different partitions and equivalent states could be separated.)
-//
-// A callback may call the read-only methods Equivalent, Class, Size, Len,
-// Count, Steps, Elems, Block and BlockElems. It must not call a method that
-// modifies the partition or the bookkeeping (Refine*, Reset, Apply, Roots).
-
-// Refinement represents a partition over a set of elements of type T. It is
-// not safe for concurrent use, except that the callbacks of the Par variants
-// run concurrently and may use the read-only methods.
-type Refinement[T comparable] struct {
-	// Number of refinement steps performed so far.
-	steps int
-	// Number of blocks.
-	blocks int
-	// Source of block ids.
-	nextID int
-	// True when elements are the integers 0..len(items)-1 (T is int).
-	dense bool
-	// Block of each element, indexed by internal element index. Never nil.
-	hooks []*block[T]
-	// Index lookup for non-dense element types.
-	index func(T) int
-	// Elements, indexed by internal element index.
-	items []T
-	// Blocks released by Reset, for reuse.
-	pool []*block[T]
-	// Blocks that have been allocated, but not handed out yet. Blocks are
-	// allocated in slabs: a partition with many blocks (typically, every
-	// element ends up in a block of its own) would otherwise cost one heap
-	// object per block.
-	slab []block[T]
-	// Per element: last step in which it was listed in a splitter of Refine.
-	stamp []int
-	// Scratch for Refine: the distinct tracked elements of the splitter.
-	idxBuf []int
-	// Reusable []K with the keys of a step (K varies, hence any).
-	keys any
-	// Reusable map from (block, key) to the new block (K varies, hence any).
-	groups any
-}
-
-type block[T comparable] struct {
-	// Number of elements in the block.
-	count int
-	// Unique id of the block (see Class).
-	id int
-	// Last step in which the block was prepared (see prepare, Refine).
-	tag int
-	// Valid if tag is the current step: lowest element index in the block.
-	repIdx int
-	// Valid if tag is the current step: the keys of the block are not all equal.
-	mixed bool
-	// Refine: number of splitter elements in the block, and its size at the
-	// beginning of the step.
-	marked, total int
-	// Refine: the block that receives the splitter elements of this block.
-	split *block[T]
-	// First visited element recorded by Apply or Roots.
-	first T
-	// Step in which first was recorded.
-	valid int
-}
-
-// NewRefinement returns a partition with a single block containing all elems.
-// The elements must be pairwise distinct; NewRefinement panics otherwise. The
-// partition keeps its own copy of elems, so the caller may modify the slice
-// afterwards.
-func NewRefinement[T comparable](elems []T) *Refinement[T] {
-	n := len(elems)
-	p := &Refinement[T]{}
-	if n == 0 {
-		p.index = func(T) int { return -1 }
-		return p
-	}
-	m := make(map[T]int, n)
-	p.hooks = make([]*block[T], n)
-	p.items = make([]T, n)
-	for i, v := range elems {
-		m[v] = i
-		p.items[i] = v
-	}
-	if len(m) != n {
-		panic("partition: NewRefinement requires pairwise distinct elements")
-	}
-	p.index = func(v T) int {
-		if idx, ok := m[v]; ok {
-			return idx
-		}
-		return -1
-	}
-	p.initRoot()
-	return p
-}
-
-// NewRefinementInt returns a partition optimized for contiguous integer
-// elements 0 through n-1, bypassing map lookups. Other integers are untracked.
-func NewRefinementInt(n int) *Refinement[int] {
-	p := &Refinement[int]{dense: true}
-	if n <= 0 {
-		p.index = func(int) int { return -1 }
-		return p
-	}
-	p.hooks = make([]*block[int], n)
-	p.items = make([]int, n)
-	for i := range p.items {
-		p.items[i] = i
-	}
-	p.index = func(v int) int {
-		if v >= 0 && v < n {
-			return v
-		}
-		return -1
-	}
-	p.initRoot()
-	return p
-}
-
-// initRoot puts all elements into one block.
-func (p *Refinement[T]) initRoot() {
-	b := p.newBlock(len(p.items))
-	for i := range p.hooks {
-		p.hooks[i] = b
-	}
-	p.blocks = 1
-}
-
-func (p *Refinement[T]) indexOf(v T) int {
-	if p.dense {
-		idx := any(v).(int)
-		if idx >= 0 && idx < len(p.items) {
-			return idx
-		}
-		return -1
-	}
-	if p.index == nil {
-		return -1
-	}
-	return p.index(v)
-}
-
-// Len returns the number of elements over which the partition is defined.
-func (p *Refinement[T]) Len() int { return len(p.items) }
-
-// Count returns the current number of blocks in the partition.
-func (p *Refinement[T]) Count() int { return p.blocks }
-
-// Steps returns the number of steps performed so far (every refinement step,
-// Apply and Roots count as a step).
-func (p *Refinement[T]) Steps() int { return p.steps }
-
-// Size returns the size of the block containing v, or 0 if v is not tracked.
-func (p *Refinement[T]) Size(v T) int {
-	idx := p.indexOf(v)
-	if idx < 0 {
-		return 0
-	}
-	return p.hooks[idx].count
-}
-
-// Class returns the id of the block containing v, or -1 if v is not tracked.
-// Two elements are in the same block iff they have the same Class. Ids are
-// never reused, but a block that is split keeps its id for the group of its
-// representative, so an id identifies a block only at one point in time. In a
-// callback of a refinement step the partition does not change, so Class can be
-// used there to build keys (e.g., the classes of the successors of a state).
-func (p *Refinement[T]) Class(v T) int {
-	idx := p.indexOf(v)
-	if idx < 0 {
-		return -1
-	}
-	return p.hooks[idx].id
-}
-
-// Reset collapses all tracked elements back into a single block and resets
-// the step counter.
-func (p *Refinement[T]) Reset() {
-	p.steps = 0
-	clear(p.stamp)
-	if len(p.items) == 0 {
-		p.blocks = 0
-		return
-	}
-	// Every element gives up its share of its block; a block is released when
-	// its last element has done so.
-	for _, b := range p.hooks {
-		b.count--
-		if b.count == 0 {
-			p.recycleBlock(b)
-		}
-	}
-	p.initRoot()
-}
-
-func (p *Refinement[T]) next() { p.steps++ }
-
-// blockSlabSize is the number of blocks of a Refinement that are allocated at
-// once.
-const blockSlabSize = 64
-
-// newBlock returns an empty block with room for count elements. It takes a
-// block released by Reset if there is one, and otherwise the next block of the
-// current slab.
-func (p *Refinement[T]) newBlock(count int) *block[T] {
-	p.nextID++
-	if len(p.pool) > 0 {
-		b := p.pool[len(p.pool)-1]
-		p.pool = p.pool[:len(p.pool)-1]
-		*b = block[T]{count: count, id: p.nextID}
-		return b
-	}
-	if len(p.slab) == 0 {
-		// There are never more blocks than elements: do not allocate more than
-		// a small partition can use.
-		p.slab = make([]block[T], min(blockSlabSize, max(1, len(p.items))))
-	}
-	b := &p.slab[0]
-	p.slab = p.slab[1:]
-	b.count, b.id = count, p.nextID // the rest of a fresh block is zero
-	return b
-}
-
-func (p *Refinement[T]) recycleBlock(b *block[T]) {
-	*b = block[T]{} // do not keep elements or other blocks alive
-	p.pool = append(p.pool, b)
-}
-
 // ---------------------------------------------------------------------------
 // Refinement by a splitter
 // ---------------------------------------------------------------------------
 
 // Refine splits every block B for which s contains some but not all elements
-// into B ∩ s and B \ s. Elements that are not tracked are ignored and
-// duplicates in s are harmless. It returns true if a block was split. It takes
-// time proportional to len(s).
+// into B ∩ s and B \ s. Elements that are not tracked are ignored and duplicates
+// in s are harmless. It returns true if a block was split. It takes time
+// proportional to len(s), independently of the size of the partition.
+//
+// The elements of B ∩ s form the new block; B \ s keeps the id of B. Refine may
+// change the order of the elements within the blocks and thereby the
+// representatives (see Rep).
 func (p *Refinement[T]) Refine(s []T) bool {
-	p.next()
-	step := p.steps
-	if p.stamp == nil {
-		p.stamp = make([]int, len(p.items))
-	}
+	p.steps++
 
-	// Pass 1: count the splitter elements per block.
-	idxs := p.idxBuf[:0]
+	// Move the splitter elements of every block to the front of its range.
+	touched := p.sc.touched[:0]
 	for _, v := range s {
-		idx := p.indexOf(v)
-		if idx < 0 || p.stamp[idx] == step {
+		i := p.indexOf(v)
+		if i < 0 {
 			continue
 		}
-		p.stamp[idx] = step
-		idxs = append(idxs, idx)
-		b := p.hooks[idx]
-		if b.tag != step {
-			b.tag, b.marked, b.total, b.split = step, 0, b.count, nil
+		b := p.block[i]
+		bi := &p.blocks[b]
+		if bi.size == 1 {
+			continue // a singleton cannot be split
 		}
-		b.marked++
+		front := bi.start + bi.marked
+		if p.pos[i] < front {
+			continue // listed twice
+		}
+		if bi.marked == 0 {
+			touched = append(touched, b)
+		}
+		p.swap(p.pos[i], front)
+		bi.marked++
 	}
 
-	// Pass 2: move the splitter elements of the blocks that are not contained
-	// in the splitter completely.
+	// The moved elements become a new block, unless they are the whole block.
 	changed := false
-	for _, idx := range idxs {
-		b := p.hooks[idx] // idx has not been moved yet: its original block
-		if b.marked == b.total {
-			continue
+	for _, b := range touched {
+		m := p.blocks[b].marked
+		p.blocks[b].marked = 0
+		if m == p.blocks[b].size {
+			continue // the block is contained in s: nothing to separate
 		}
-		if b.split == nil {
-			b.split = p.newBlock(0)
-			p.blocks++
+		start := p.blocks[b].start
+		nb := p.newBlock(start, m) // may reallocate p.blocks
+		p.blocks[b].start += m
+		p.blocks[b].size -= m
+		for q := start; q < start+m; q++ {
+			p.block[p.elems[q]] = nb
 		}
-		b.split.count++
-		b.count--
-		p.hooks[idx] = b.split
+		if m > 1 {
+			p.active = appendDoubling(p.active, nb)
+		}
 		changed = true
 	}
-	p.idxBuf = idxs[:0]
+	p.sc.touched = touched[:0]
 	return changed
 }
 
 // ---------------------------------------------------------------------------
 // Refinement by keys
 // ---------------------------------------------------------------------------
-
-// prepare starts a step: it chooses the representative of every block that has
-// more than one element (the member with the lowest index).
-func (p *Refinement[T]) prepare() int {
-	p.next()
-	step := p.steps
-	for idx, b := range p.hooks {
-		if b.count > 1 && b.tag != step {
-			b.tag, b.repIdx, b.mixed = step, idx, false
-		}
-	}
-	return step
-}
-
-// keysFor returns a slice with room for the keys of all elements.
-func keysFor[T, K comparable](p *Refinement[T]) []K {
-	n := len(p.items)
-	if s, ok := p.keys.([]K); ok && cap(s) >= n {
-		return s[:n]
-	}
-	s := make([]K, n)
-	p.keys = s
-	return s
-}
-
-// evalKeys computes the key of every element of every block with more than one
-// element, using up to workers goroutines (workers <= 0 means GOMAXPROCS). The
-// partition is not modified. Exactly one of f (the key depends on the
-// representative) and key (it does not) is set.
 //
-// The sequential case calls evalRange directly: handing a closure to
-// parallelFor would cost a heap allocation in every step, which adds up for
-// computations that need thousands of steps.
-func evalKeys[T, K comparable](p *Refinement[T], keys []K, workers int, f func(elem, rep T) K, key func(elem T) K) {
-	if workers <= 0 {
-		workers = runtime.GOMAXPROCS(0)
-	}
-	if workers == 1 || len(p.items) < 2*workers {
-		evalRange(p, keys, 0, len(p.items), f, key)
-		return
-	}
-	parallelFor(len(p.items), workers, func(lo, hi int) { evalRange(p, keys, lo, hi, f, key) })
-}
-
-// evalRange computes the keys of the elements with index in [lo, hi).
-func evalRange[T, K comparable](p *Refinement[T], keys []K, lo, hi int, f func(elem, rep T) K, key func(elem T) K) {
-	for i := lo; i < hi; i++ {
-		b := p.hooks[i]
-		if b.count <= 1 {
-			continue
-		}
-		if key != nil {
-			keys[i] = key(p.items[i])
-		} else {
-			keys[i] = f(p.items[i], p.items[b.repIdx])
-		}
-	}
-}
-
-// groupKey identifies the group of the elements of a block with a given key.
-type groupKey[T, K comparable] struct {
-	b *block[T]
-	k K
-}
-
-// splitByKeys modifies the partition: every block whose elements do not all
-// have the same key is split into one block per key. The group of the
-// representative keeps the block (so a block never becomes empty), every other
-// group becomes a new block. It returns true if a block was split.
-func splitByKeys[T, K comparable](p *Refinement[T], step int, keys []K) bool {
-	mixed := false
-	for i, b := range p.hooks {
-		if b.count > 1 && !b.mixed && keys[i] != keys[b.repIdx] {
-			b.mixed = true
-			mixed = true
-		}
-	}
-	if !mixed {
-		return false
-	}
-
-	groups, _ := p.groups.(map[groupKey[T, K]]*block[T])
-	if groups == nil {
-		groups = make(map[groupKey[T, K]]*block[T])
-		p.groups = groups
-	} else {
-		clear(groups)
-	}
-	for i, b := range p.hooks { // b is the original block of element i
-		if b.tag != step || !b.mixed {
-			continue // singleton, new in this step, or not mixed
-		}
-		k := keys[i]
-		if k == keys[b.repIdx] {
-			continue // stays with the representative
-		}
-		g := groupKey[T, K]{b, k}
-		t := groups[g]
-		if t == nil {
-			t = p.newBlock(0)
-			groups[g] = t
-			p.blocks++
-		}
-		t.count++
-		b.count--
-		p.hooks[i] = t
-	}
-	clear(groups) // do not keep blocks alive
-	return true
-}
+// A step groups the elements of every block by a key, and splits the block into
+// one block per distinct key. A block whose elements all have the same key is
+// not split. The group of the representative of the block keeps the id of the
+// block, so the representative stays where it is.
+//
+// Snapshot semantics. A step first computes the keys of all elements, and only
+// then modifies the partition. While the callbacks run, the partition does not
+// change, so a callback can compare an element with its representative, or look
+// at the blocks of other elements, in terms of the partition at the beginning of
+// the step: all elements of a block are judged against the same partition. (If
+// the partition changed while the elements of one block were evaluated, they
+// would be judged against different partitions, and equivalent elements could
+// be separated.) The callbacks may call every method that only queries the
+// partition.
 
 // RefinePred performs one refinement step: the elements of a block are grouped
-// by f(elem, rep). If f is false for the representative, the block splits into
-// the elements for which f is true and the others. A block for which f has the
-// same value for all elements is not split. f may use the partition (see the
-// package comment for the snapshot semantics). RefinePred returns true if a
-// block was split.
+// by f(elem, rep), where rep is the representative of the block (see Rep). If f
+// is false for the representative, the block splits into the elements for which
+// f is true and the others. A block for which f has the same value for all
+// elements is not split. RefinePred returns true if a block was split.
+//
+// A typical use is the minimization of a DFA: f(s, rep) is true if the
+// acceptance of s and rep differ, or if the successors of s and rep under some
+// letter are not Equivalent. Repeating RefinePred until it returns false yields
+// the coarsest partition in which the states of a block are indistinguishable.
 func (p *Refinement[T]) RefinePred(f func(elem, rep T) bool) bool {
-	return p.RefinePredPar(f, 1)
-}
-
-// RefinePredPar is RefinePred with f evaluated by up to workers goroutines
-// (workers <= 0 means GOMAXPROCS). f must be safe for concurrent use and may
-// only read the partition.
-func (p *Refinement[T]) RefinePredPar(f func(elem, rep T) bool, workers int) bool {
-	step := p.prepare()
-	keys := keysFor[T, bool](p)
-	evalKeys(p, keys, workers, f, nil)
-	return splitByKeys(p, step, keys)
-}
-
-// RefineMulti performs one refinement step: the elements of a block are grouped
-// by f(elem, rep). Conventionally f returns 0 for elements that behave like the
-// representative. A block for which f has the same value for all elements is
-// not split. See RefinePred for the other properties.
-func (p *Refinement[T]) RefineMulti(f func(elem, rep T) int) bool {
-	return p.RefineMultiPar(f, 1)
-}
-
-// RefineMultiPar is RefineMulti with f evaluated by up to workers goroutines.
-func (p *Refinement[T]) RefineMultiPar(f func(elem, rep T) int, workers int) bool {
-	step := p.prepare()
-	keys := keysFor[T, int](p)
-	evalKeys(p, keys, workers, f, nil)
-	return splitByKeys(p, step, keys)
+	return refineStep(p, f, nil)
 }
 
 // RefineKey performs one refinement step: the elements of a block are grouped
-// by key(elem). The key can be any comparable value, e.g., the signature of a
-// state (its acceptance and the classes of its successors). The partition is
-// refined by one step of Moore's algorithm. See RefinePred for the other
-// properties.
+// by key(elem). The key can be any comparable value, for example the signature
+// of a state: its acceptance and the Class of its successors. Repeating
+// RefineKey until it returns false is Moore's algorithm. A block for which key
+// has the same value for all elements is not split. RefineKey returns true if a
+// block was split.
+//
+// Compared to RefinePred, a step of RefineKey separates all elements of a block
+// that differ, not only those that differ from the representative, so fewer
+// steps are needed.
 func (p *Refinement[T]) RefineKey[K comparable](key func(elem T) K) bool {
-	return p.RefineKeyPar(key, 1)
+	return refineStep[T, K](p, nil, key)
 }
 
-// RefineKeyPar is RefineKey with key evaluated by up to workers goroutines.
-func (p *Refinement[T]) RefineKeyPar[K comparable](key func(elem T) K, workers int) bool {
-	step := p.prepare()
-	keys := keysFor[T, K](p)
-	evalKeys(p, keys, workers, nil, key)
-	return splitByKeys(p, step, keys)
+// refineStep is the implementation of RefinePred and RefineKey. Exactly one of
+// f (the key depends on the representative) and key is set.
+func refineStep[T, K comparable](p *Refinement[T], f func(elem, rep T) K, key func(elem T) K) bool {
+	p.steps++
+	total := p.compactActive()
+	if len(p.active) == 0 {
+		return false // all blocks are singletons
+	}
+	ks := keyScratchFor[T, K](p)
+
+	// Phase 1: compute the keys; the partition is not modified.
+	evalKeys(p, ks.keys, total, f, key)
+
+	// Phase 2: split the blocks. Blocks that this phase creates are appended to
+	// p.active; they must not be looked at in this step (their keys have not
+	// been computed), hence the fixed prefix.
+	changed := false
+	for _, b := range p.active[:len(p.active)] {
+		if splitByKeys(p, ks, b) {
+			changed = true
+		}
+	}
+	return changed
+}
+
+// compactActive removes the blocks with a single element from p.active and
+// returns the total number of elements of the remaining blocks.
+func (p *Refinement[T]) compactActive() (elements int) {
+	act := p.active[:0]
+	for _, b := range p.active {
+		if size := p.blocks[b].size; size > 1 {
+			act = append(act, b)
+			elements += size
+		}
+	}
+	p.active = act
+	return elements
+}
+
+// parallelThreshold is the number of elements below which a step evaluates the
+// keys in the calling goroutine even if there are more workers: starting
+// goroutines costs more than it saves.
+const parallelThreshold = 2048
+
+// evalKeys stores in keys[q] the key of the element at position q of elems, for
+// all positions of the blocks in p.active (total is their size).
+func evalKeys[T, K comparable](p *Refinement[T], keys []K, total int, f func(elem, rep T) K, key func(elem T) K) {
+	workers := p.workers
+	if workers <= 0 {
+		workers = runtime.GOMAXPROCS(0)
+	}
+	if workers == 1 || total < parallelThreshold {
+		for _, b := range p.active {
+			bi := p.blocks[b]
+			evalRange(p, keys, bi.start, bi.start, bi.start+bi.size, f, key)
+		}
+		return
+	}
+
+	// Cut the blocks into pieces, so that a large block is shared by the
+	// workers, and let the workers take the pieces one after the other.
+	grain := max(256, total/(workers*8))
+	pieces := p.sc.pieces[:0]
+	for _, b := range p.active {
+		bi := p.blocks[b]
+		for lo := bi.start; lo < bi.start+bi.size; lo += grain {
+			pieces = append(pieces, piece{rep: bi.start, lo: lo, hi: min(lo+grain, bi.start+bi.size)})
+		}
+	}
+	p.sc.pieces = pieces
+	parallelFor(len(pieces), workers, func(lo, hi int) {
+		for _, pc := range pieces[lo:hi] {
+			evalRange(p, keys, pc.rep, pc.lo, pc.hi, f, key)
+		}
+	})
+}
+
+// piece is a part of a block: the positions [lo, hi) of elems, where rep is the
+// position of the representative of the block.
+type piece struct{ rep, lo, hi int }
+
+// evalRange computes the keys for the positions [lo, hi) of a block whose
+// representative is at position rep.
+func evalRange[T, K comparable](p *Refinement[T], keys []K, rep, lo, hi int, f func(elem, rep T) K, key func(elem T) K) {
+	if key != nil {
+		for q := lo; q < hi; q++ {
+			keys[q] = key(p.items[p.elems[q]])
+		}
+		return
+	}
+	r := p.items[p.elems[rep]]
+	for q := lo; q < hi; q++ {
+		keys[q] = f(p.items[p.elems[q]], r)
+	}
+}
+
+// splitByKeys splits block b if its elements do not all have the same key. It
+// returns true if it did.
+func splitByKeys[T, K comparable](p *Refinement[T], ks *keyScratch[K], b int) bool {
+	bi := p.blocks[b]
+	gid := p.sc.gidFor(bi.size)
+	ng := ks.group(ks.keys[bi.start:bi.start+bi.size], gid)
+	if ng == 1 {
+		return false // all elements have the key of the representative
+	}
+	p.partition(b, gid, ng)
+	return true
+}
+
+// partition reorders the elements of block b so that the elements of group 0
+// come first, then those of group 1, and so on (the order within a group is
+// kept), where gid[j] is the group of the j-th element of the block. Group 0
+// keeps the block; the other groups become new blocks.
+func (p *Refinement[T]) partition(b int, gid []int, groups int) {
+	s, n := p.blocks[b].start, p.blocks[b].size
+
+	// Counting sort of the elements by group.
+	counts := p.sc.countsFor(2 * groups)
+	sizes, cursor := counts[:groups], counts[groups:]
+	clear(sizes)
+	for _, g := range gid {
+		sizes[g]++
+	}
+	off := 0
+	for g, c := range sizes {
+		cursor[g] = off
+		off += c
+	}
+	buf := p.sc.bufFor(n)
+	for j, g := range gid {
+		buf[cursor[g]] = p.elems[s+j]
+		cursor[g]++
+	}
+	for j, i := range buf {
+		p.elems[s+j] = i
+		p.pos[i] = s + j
+	}
+
+	// Register the blocks.
+	p.blocks[b].size = sizes[0]
+	off = s + sizes[0]
+	for g := 1; g < groups; g++ {
+		nb := p.newBlock(off, sizes[g])
+		for q := off; q < off+sizes[g]; q++ {
+			p.block[p.elems[q]] = nb
+		}
+		if sizes[g] > 1 {
+			p.active = appendDoubling(p.active, nb)
+		}
+		off += sizes[g]
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Memory that steps reuse
+// ---------------------------------------------------------------------------
+
+// stepScratch is the memory that steps reuse. It does not depend on the key type,
+// except for ks.
+type stepScratch struct {
+	touched []int   // Refine: the blocks that contain splitter elements
+	pieces  []piece // evalKeys: the work of the parallel workers
+	gid     []int   // partition: the group of every element of the block to split
+	counts  []int   // partition: group sizes and write cursors
+	buf     []int   // partition: the reordered elements
+	ks      any     // the *keyScratch[K] of the last RefineKey or RefinePred
+}
+
+func (sc *stepScratch) gidFor(n int) []int    { sc.gid = resized(sc.gid, n); return sc.gid }
+func (sc *stepScratch) countsFor(n int) []int { sc.counts = resized(sc.counts, n); return sc.counts }
+func (sc *stepScratch) bufFor(n int) []int    { sc.buf = resized(sc.buf, n); return sc.buf }
+
+// maxLinearGroups is the number of groups up to which keyScratch.group finds the
+// group of a key by a linear search among the distinct keys, which is faster
+// than a map as long as there are few of them.
+const maxLinearGroups = 8
+
+// maxReusedGroups is the number of groups above which keyScratch.group does not
+// keep its map: clearing a map costs time proportional to its capacity, which
+// would be paid for every later block.
+const maxReusedGroups = 256
+
+// keyScratch is the scratch memory that depends on the type of the keys.
+type keyScratch[K comparable] struct {
+	keys     []K       // keys[q] is the key of the element at position q of elems
+	distinct []K       // group: the distinct keys of a small block
+	ids      map[K]int // group: the group of every key of a large block
+}
+
+// keyScratchFor returns the scratch memory of p for keys of type K.
+func keyScratchFor[T, K comparable](p *Refinement[T]) *keyScratch[K] {
+	ks, _ := p.sc.ks.(*keyScratch[K])
+	if ks == nil {
+		ks = new(keyScratch[K])
+		p.sc.ks = ks
+	}
+	if n := len(p.items); cap(ks.keys) < n {
+		ks.keys = make([]K, n)
+	} else {
+		ks.keys = ks.keys[:n]
+	}
+	return ks
+}
+
+// group stores in gid[j] the number of the group of keys[j] and returns the
+// number of groups. Elements with equal keys are in the same group, and the
+// groups are numbered in the order of their first element, so the group of
+// keys[0], the key of the representative, is 0.
+//
+// In practice, most elements of a block have the key of the representative, and
+// there are few other keys; both are handled without a map.
+func (ks *keyScratch[K]) group(keys []K, gid []int) int {
+	first := keys[0]
+	distinct := append(ks.distinct[:0], first) // distinct[g] is the key of group g
+	ids := ks.ids                              // key -> group, used when there are many groups
+	for j, k := range keys {
+		if k == first {
+			gid[j] = 0
+			continue
+		}
+		g := -1
+		if ids == nil {
+			for x := 1; x < len(distinct); x++ {
+				if distinct[x] == k {
+					g = x
+					break
+				}
+			}
+		} else if x, ok := ids[k]; ok {
+			g = x
+		}
+		if g >= 0 {
+			gid[j] = g
+			continue
+		}
+		g = len(distinct)
+		distinct = append(distinct, k)
+		gid[j] = g
+		switch {
+		case ids != nil:
+			ids[k] = g
+		case len(distinct) > maxLinearGroups: // too many for a linear search: use a map
+			if ks.ids == nil {
+				ks.ids = make(map[K]int)
+			}
+			ids = ks.ids
+			for x, dk := range distinct {
+				ids[dk] = x
+			}
+		}
+	}
+	n := len(distinct)
+	clear(distinct) // do not keep the keys alive
+	ks.distinct = distinct[:0]
+	if ids != nil {
+		if n > maxReusedGroups {
+			ks.ids = nil
+		} else {
+			clear(ids)
+		}
+	}
+	return n
 }
 
 // ---------------------------------------------------------------------------
@@ -486,12 +384,9 @@ func (p *Refinement[T]) RefineKeyPar[K comparable](key func(elem T) K, workers i
 // ---------------------------------------------------------------------------
 
 // Refine refines the trivial partition over elems by the splitters, one after
-// the other. Afterwards, Refine calls head for the first element of each block
-// and tail(first, other) for the remaining elements of the block.
+// the other. Afterwards, Refine calls head for one element of each block and
+// tail(first, other) for the remaining elements of the block, as Apply does.
 func Refine[T comparable](head func(T), tail func(T, T), elems []T, splits ...[]T) {
-	if len(elems) == 0 {
-		return
-	}
 	p := NewRefinement(elems)
 	for _, s := range splits {
 		p.Refine(s)
@@ -500,15 +395,12 @@ func Refine[T comparable](head func(T), tail func(T, T), elems []T, splits ...[]
 }
 
 // RefinePred refines the trivial partition over elems with RefinePred steps
-// until the partition is stable (a step splits no block), and then calls head
-// and tail as Refine does. pred receives the partition p so that it can compare
-// an element with its representative in terms of the partition, e.g., with
-// p.Equivalent. In a call of pred the partition does not change (see the
-// package comment). pred must eventually become false/uniform for all blocks.
+// until the partition is stable, and then calls head and tail as Apply does.
+// pred receives the partition p so that it can compare an element with its
+// representative in terms of the partition, for instance with p.Equivalent. The
+// partition does not change while pred is called (see the comment on snapshot
+// semantics). For several workers, use the method with SetWorkers.
 func RefinePred[T comparable](head func(T), tail func(T, T), elems []T, pred func(p *Refinement[T], elem, rep T) bool) {
-	if len(elems) == 0 {
-		return
-	}
 	p := NewRefinement(elems)
 	f := func(elem, rep T) bool { return pred(p, elem, rep) }
 	for p.RefinePred(f) {
@@ -516,49 +408,10 @@ func RefinePred[T comparable](head func(T), tail func(T, T), elems []T, pred fun
 	p.Apply(head, tail)
 }
 
-// RefinePredPar is RefinePred with pred evaluated by up to workers goroutines.
-// pred must be safe for concurrent use and may only read the partition.
-func RefinePredPar[T comparable](head func(T), tail func(T, T), elems []T, pred func(p *Refinement[T], elem, rep T) bool, workers int) {
-	if len(elems) == 0 {
-		return
-	}
-	p := NewRefinement(elems)
-	f := func(elem, rep T) bool { return pred(p, elem, rep) }
-	for p.RefinePredPar(f, workers) {
-	}
-	p.Apply(head, tail)
-}
-
-// RefineMulti is like RefinePred, but with RefineMulti steps.
-func RefineMulti[T comparable](head func(T), tail func(T, T), elems []T, classify func(p *Refinement[T], elem, rep T) int) {
-	if len(elems) == 0 {
-		return
-	}
-	p := NewRefinement(elems)
-	f := func(elem, rep T) int { return classify(p, elem, rep) }
-	for p.RefineMulti(f) {
-	}
-	p.Apply(head, tail)
-}
-
-// RefineMultiPar is RefineMulti with classify evaluated by up to workers
-// goroutines.
-func RefineMultiPar[T comparable](head func(T), tail func(T, T), elems []T, classify func(p *Refinement[T], elem, rep T) int, workers int) {
-	if len(elems) == 0 {
-		return
-	}
-	p := NewRefinement(elems)
-	f := func(elem, rep T) int { return classify(p, elem, rep) }
-	for p.RefineMultiPar(f, workers) {
-	}
-	p.Apply(head, tail)
-}
-
-// RefineKey is like RefinePred, but with RefineKey steps (Moore's algorithm).
+// RefineKey refines the trivial partition over elems with RefineKey steps
+// (Moore's algorithm) until the partition is stable, and then calls head and
+// tail as Apply does. key receives the partition p so that it can use p.Class.
 func RefineKey[T, K comparable](head func(T), tail func(T, T), elems []T, key func(p *Refinement[T], elem T) K) {
-	if len(elems) == 0 {
-		return
-	}
 	p := NewRefinement(elems)
 	f := func(elem T) K { return key(p, elem) }
 	for p.RefineKey(f) {
@@ -566,142 +419,7 @@ func RefineKey[T, K comparable](head func(T), tail func(T, T), elems []T, key fu
 	p.Apply(head, tail)
 }
 
-// RefineKeyPar is RefineKey with key evaluated by up to workers goroutines.
-func RefineKeyPar[T, K comparable](head func(T), tail func(T, T), elems []T, key func(p *Refinement[T], elem T) K, workers int) {
-	if len(elems) == 0 {
-		return
-	}
-	p := NewRefinement(elems)
-	f := func(elem T) K { return key(p, elem) }
-	for p.RefineKeyPar(f, workers) {
-	}
-	p.Apply(head, tail)
-}
-
-// ---------------------------------------------------------------------------
-// Queries
-// ---------------------------------------------------------------------------
-
-// Apply invokes head for one element in each block and tail(first, elem) for
-// the remaining elements in multi-element blocks. It counts as a step.
-func (p *Refinement[T]) Apply(head func(T), tail func(T, T)) {
-	p.next()
-	for idx, b := range p.hooks {
-		v := p.items[idx]
-		switch {
-		case b.count <= 1:
-			if head != nil {
-				head(v)
-			}
-		case b.valid < p.steps:
-			if head != nil {
-				head(v)
-			}
-			b.valid = p.steps
-			b.first = v
-		case tail != nil:
-			tail(b.first, v)
-		}
-	}
-}
-
-// Equivalent reports whether x and y belong to the same tracked block.
-func (p *Refinement[T]) Equivalent(x, y T) bool {
-	ix := p.indexOf(x)
-	if ix < 0 {
-		return false
-	}
-	iy := p.indexOf(y)
-	if iy < 0 {
-		return false
-	}
-	return p.hooks[ix] == p.hooks[iy]
-}
-
-// Elems returns the underlying slice of tracked elements.
-func (p *Refinement[T]) Elems() []T { return p.items }
-
-// RootElems returns one representative element per block.
-func (p *Refinement[T]) RootElems() []T {
-	r := make([]T, 0, p.blocks)
-	p.Apply(func(e T) { r = append(r, e) }, nil)
-	return r
-}
-
-// BlockElems returns all elements belonging to the block containing x, or nil
-// if x is not tracked.
-func (p *Refinement[T]) BlockElems(x T) []T {
-	idx := p.indexOf(x)
-	if idx < 0 {
-		return nil
-	}
-	b := p.hooks[idx]
-	if b.count <= 1 {
-		return []T{x}
-	}
-	r := make([]T, 0, b.count)
-	for i, c := range p.hooks {
-		if c == b {
-			r = append(r, p.items[i])
-			if len(r) == b.count {
-				break
-			}
-		}
-	}
-	return r
-}
-
-// Roots returns an iterator yielding one element per block. It counts as a
-// step.
-func (p *Refinement[T]) Roots() func(yield func(T) bool) {
-	p.next()
-	return func(yield func(T) bool) {
-		for idx, b := range p.hooks {
-			v := p.items[idx]
-			switch {
-			case b.count <= 1:
-				if !yield(v) {
-					return
-				}
-			case b.valid < p.steps:
-				if !yield(v) {
-					return
-				}
-				b.valid = p.steps
-				b.first = v
-			}
-		}
-	}
-}
-
-// Block returns an iterator yielding all elements in the block containing x.
-func (p *Refinement[T]) Block(x T) func(yield func(T) bool) {
-	return func(yield func(T) bool) {
-		idx := p.indexOf(x)
-		if idx < 0 {
-			return
-		}
-		b := p.hooks[idx]
-		if b.count <= 1 {
-			_ = yield(x)
-			return
-		}
-		found := 0
-		for i, c := range p.hooks {
-			if c == b {
-				if !yield(p.items[i]) {
-					return
-				}
-				found++
-				if found == b.count {
-					break
-				}
-			}
-		}
-	}
-}
-
-// parallelFor runs body over [0,n) in dynamically scheduled chunks, which
+// parallelFor runs body over [0, n) in dynamically scheduled chunks, which
 // balances the load when the cost of the elements varies.
 func parallelFor(n, workers int, body func(lo, hi int)) {
 	if workers <= 0 {
